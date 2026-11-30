@@ -351,78 +351,195 @@
             </div>
         @endif
 
-        <!-- Popular -->
+        <!-- MAPEL Ujian -->
 
         <div id="courses" class="popular page_section">
+            <style>
+                .exam_card {
+                    border: 0;
+                    border-radius: 14px;
+                    overflow: hidden;
+                    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.08);
+                    transition: transform 0.25s ease, box-shadow 0.25s ease;
+                }
+
+                .exam_card:hover {
+                    transform: translateY(-6px);
+                    box-shadow: 0 18px 34px rgba(0, 0, 0, 0.16);
+                }
+
+                .exam_card_header {
+                    position: relative;
+                    padding: 22px 20px 18px;
+                    color: #fff;
+                    background: linear-gradient(135deg, var(--color-primary, #f4971e), var(--color-accent, #1e73f4));
+                }
+
+                .exam_card_badge {
+                    position: absolute;
+                    top: 14px;
+                    right: 14px;
+                    font-size: 11px;
+                    letter-spacing: 0.4px;
+                    padding: 6px 10px;
+                    border-radius: 30px;
+                    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+                }
+
+                .exam_card_title {
+                    margin: 26px 0 6px;
+                    font-size: 17px;
+                    font-weight: 700;
+                    line-height: 1.35;
+                    color: #fff;
+                }
+
+                .exam_card_course {
+                    font-size: 12.5px;
+                    color: rgba(255, 255, 255, 0.9);
+                }
+
+                .exam_card_body {
+                    padding: 18px 20px 6px;
+                }
+
+                .exam_meta {
+                    display: flex;
+                    align-items: flex-start;
+                    gap: 10px;
+                    margin-bottom: 11px;
+                    font-size: 13.5px;
+                    color: #55606a;
+                    line-height: 1.45;
+                }
+
+                .exam_meta i {
+                    flex: 0 0 16px;
+                    width: 16px;
+                    margin-top: 3px;
+                    text-align: center;
+                    color: var(--color-primary, #f4971e);
+                }
+
+                .exam_meta strong {
+                    color: #2c3440;
+                    font-weight: 600;
+                }
+
+                .exam_card_footer {
+                    padding: 0 20px 20px;
+                }
+
+                .exam_card_btn {
+                    border-radius: 8px;
+                    font-weight: 600;
+                    letter-spacing: 0.2px;
+                    border: 0;
+                    transition: opacity 0.2s ease;
+                }
+
+                .exam_card_btn:hover {
+                    opacity: 0.9;
+                    color: #fff;
+                }
+            </style>
+
             <div class="container">
                 <div class="row">
                     <div class="col">
                         <div class="section_title text-center">
-                            <h1>Popular Courses</h1>
+                            <h1>MAPEL Ujian</h1>
+                            <p class="text-muted">Jadwal ujian yang akan datang</p>
                         </div>
                     </div>
                 </div>
 
-                @if (request()->filled('name') || request()->filled('category') || request()->filled('degree'))
-                    <div class="row mb-4">
-                        <div class="col-12 text-center">
-                            <h5 class="text-muted">
-                                Hasil Pencarian:
-                                @if (request('name'))
-                                    nama "{{ request('name') }}"
-                                @endif
-                                @if (request('category'))
-                                    kategori "{{ request('category') }}"
-                                @endif
-                                @if (request('degree'))
-                                    jenjang "{{ request('degree') }}"
-                                @endif
-                            </h5>
-                            <a href="{{ route('landing') }}#courses"
-                                class="badge badge-warning p-2 text-white mt-1">Reset Pencarian</a>
-                        </div>
-                    </div>
-                @endif
+                <div class="row exam_boxes">
 
-                <div class="row course_boxes">
+                    @forelse ($upcomingExams as $exam)
+                        @continue(!$exam->is_published)
 
-                    @if ($school->courses && $school->courses->count() > 0)
-                        @foreach ($school->courses as $course)
-                            <div class="col-lg-4 course_box">
-                                <div class="card">
-                                    <img class="card-img-top"
-                                        src="{{ $course->cover_image ? asset('storage/' . $course->cover_image) : asset('course/images/course_1.jpg') }}"
-                                        alt="{{ $course->title }}">
-                                    <div class="card-body text-center">
-                                        <div class="card-title"><a
-                                                href="{{ route('login') }}">{{ $course->title }}</a></div>
-                                        <div class="card-text">{{ Str::limit($course->description, 60) }}</div>
-                                    </div>
-                                    <div class="price_box d-flex flex-row align-items-center">
-                                        <div class="course_author_image">
-                                            <img src="{{ asset('course/images/author.jpg') }}" alt="">
-                                        </div>
-                                        <div class="course_author_name">
-                                            {{ $course->instructor->name ?? 'Instructor' }}, <span>Author</span></div>
-                                        <div
-                                            class="course_price d-flex flex-column align-items-center justify-content-center">
-                                            <span>{{ $course->price ? 'Rp ' . number_format($course->price, 0, ',', '.') : 'Free' }}</span>
-                                        </div>
+                        @php
+                            $isFinished = $exam->end_time && now()->gt($exam->end_time);
+                            $isPending = $exam->start_time && now()->lt($exam->start_time);
+                        @endphp
+
+                        <div class="col-lg-4 col-md-6 mb-4">
+                            <div class="card exam_card h-100">
+                                <div class="exam_card_header">
+                                    @if ($isPending)
+                                        <span class="badge badge-info exam_card_badge">Belum Dimulai</span>
+                                    @elseif ($isFinished)
+                                        <span class="badge badge-secondary exam_card_badge">Selesai</span>
+                                    @else
+                                        <span class="badge badge-success exam_card_badge">Sedang Berlangsung</span>
+                                    @endif
+
+                                    <h3 class="exam_card_title">{{ $exam->title }}</h3>
+                                    <div class="exam_card_course">
+                                        <i class="fas fa-book mr-1"></i>
+                                        {{ $exam->course->title ?? '-' }}
                                     </div>
                                 </div>
+
+                                <div class="exam_card_body flex-grow-1">
+                                    <div class="exam_meta">
+                                        <i class="fas fa-calendar-alt"></i>
+                                        <span>
+                                            <strong>Jadwal:</strong>
+                                            {{ $exam->start_time?->translatedFormat('d M Y, H:i') ?? 'TBA' }}
+                                            &ndash;
+                                            {{ $exam->end_time?->translatedFormat('d M Y, H:i') ?? 'Tanpa batas' }}
+                                        </span>
+                                    </div>
+
+                                    <div class="exam_meta">
+                                        <i class="fas fa-clock"></i>
+                                        <span>
+                                            <strong>Mulai:</strong>
+                                            {{ $exam->start_time?->translatedFormat('d M Y, H:i') ?? 'TBA' }}
+                                        </span>
+                                    </div>
+
+                                    <div class="exam_meta">
+                                        <i class="fas fa-hourglass-half"></i>
+                                        <span><strong>Durasi:</strong> {{ $exam->duration_minutes }} menit</span>
+                                    </div>
+
+                                    <div class="exam_meta">
+                                        <i class="fas fa-list-ol"></i>
+                                        <span><strong>Jumlah Soal:</strong> {{ $exam->questions_count }} soal</span>
+                                    </div>
+
+                                    <div class="exam_meta">
+                                        <i class="fas fa-award"></i>
+                                        <span><strong>Nilai Lulus:</strong> {{ (float) $exam->pass_score }}%</span>
+                                    </div>
+
+                                    <div class="exam_meta">
+                                        <i class="fas fa-user-tie"></i>
+                                        <span><strong>Pengajar:</strong> {{ $exam->creator->name ?? '-' }}</span>
+                                    </div>
+                                </div>
+
+                                <div class="exam_card_footer">
+                                    <a href="{{ route('login') }}" class="btn btn-block exam_card_btn"
+                                        style="background-color: var(--color-primary, #f4971e); color: #fff;">
+                                        @if ($isFinished)
+                                            <i class="fas fa-eye mr-1"></i> Lihat Detail
+                                        @else
+                                            <i class="fas fa-sign-in-alt mr-1"></i> Masuk Ujian
+                                        @endif
+                                    </a>
+                                </div>
                             </div>
-                        @endforeach
-                    @else
-                        <div class="col-12 text-center py-5">
-                            @if (request()->filled('name') || request()->filled('category') || request()->filled('degree'))
-                                <p class="text-muted">Belum ada kursus yang sesuai dengan kriteria pencarian Anda.</p>
-                                <a href="{{ route('landing') }}#courses"
-                                    class="btn btn-warning mt-2 text-white">Reset Pencarian</a>
-                            @else
-                                <p>Belum ada kursus tersedia.</p>
-                            @endif
                         </div>
-                    @endif
+                    @empty
+                        <div class="col-12 text-center py-5">
+                            <i class="fas fa-calendar-times fa-3x mb-3 text-muted"></i>
+                            <p class="text-muted mb-0">Belum ada ujian yang dijadwalkan.</p>
+                        </div>
+                    @endforelse
 
                 </div>
             </div>

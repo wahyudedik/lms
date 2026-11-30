@@ -56,14 +56,15 @@ class LandingPageTest extends TestCase
     }
 
     #[Test]
-    public function test_landing_page_shows_no_courses_message_when_empty(): void
+    public function test_landing_page_shows_no_exams_message_when_empty(): void
     {
         School::factory()->create(['is_landing_active' => true]);
 
         $response = $this->get('/');
 
         $response->assertStatus(200);
-        $response->assertSee('Belum ada kursus tersedia');
+        $response->assertSee('MAPEL Ujian');
+        $response->assertSee('Belum ada ujian yang dijadwalkan');
     }
 
     #[Test]
@@ -108,33 +109,58 @@ class LandingPageTest extends TestCase
     }
 
     #[Test]
-    public function test_landing_page_filters_courses_by_name(): void
+    public function test_landing_page_shows_published_exam(): void
     {
         $school = School::factory()->create(['is_landing_active' => true]);
 
-        // Create an instructor belonging to this school
+        $this->createExamForSchool($school, [
+            'title' => 'Ujian Matematika Kelas X',
+            'is_published' => true,
+            'published_at' => now(),
+        ]);
+
+        $response = $this->get('/');
+
+        $response->assertStatus(200);
+        $response->assertSee('MAPEL Ujian');
+        $response->assertSee('Ujian Matematika Kelas X');
+    }
+
+    #[Test]
+    public function test_landing_page_does_not_show_draft_exam(): void
+    {
+        $school = School::factory()->create(['is_landing_active' => true]);
+
+        $this->createExamForSchool($school, [
+            'title' => 'Ujian Draft Rahasia',
+            'is_published' => false,
+            'published_at' => null,
+        ]);
+
+        $response = $this->get('/');
+
+        $response->assertStatus(200);
+        $response->assertDontSee('Ujian Draft Rahasia');
+    }
+
+    /**
+     * Create a published course + exam belonging to the given school.
+     */
+    private function createExamForSchool(School $school, array $attributes = []): \App\Models\Exam
+    {
         $instructor = User::factory()->create([
             'school_id' => $school->id,
             'role' => 'guru',
         ]);
 
-        // Create two courses
-        $matchingCourse = \App\Models\Course::factory()->create([
-            'title' => 'Kursus Laravel Premium',
+        $course = \App\Models\Course::factory()->create([
             'instructor_id' => $instructor->id,
             'status' => 'published',
         ]);
 
-        $nonMatchingCourse = \App\Models\Course::factory()->create([
-            'title' => 'Kursus VueJS Modern',
-            'instructor_id' => $instructor->id,
-            'status' => 'published',
-        ]);
-
-        $response = $this->get('/?name=Laravel');
-
-        $response->assertStatus(200);
-        $response->assertSee('Kursus Laravel Premium');
-        $response->assertDontSee('Kursus VueJS Modern');
+        return \App\Models\Exam::factory()->create(array_merge([
+            'course_id' => $course->id,
+            'created_by' => $instructor->id,
+        ], $attributes));
     }
 }

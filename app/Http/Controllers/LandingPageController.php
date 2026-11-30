@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Exam;
 use App\Models\School;
 use App\Models\UserActivityLog;
 use Illuminate\Http\Request;
@@ -63,11 +64,28 @@ class LandingPageController extends Controller
             $school->setRelation('courses', collect());
         }
 
+        // Load upcoming published exams for the "MAPEL Ujian" section.
+        // Scoped to the active school via course -> instructor -> school_id.
+        if ($school->exists) {
+            $upcomingExams = Exam::query()
+                ->published()
+                ->whereHas('course.instructor', function ($q) use ($school) {
+                    $q->where('school_id', $school->id);
+                })
+                ->with(['course:id,title', 'creator:id,name'])
+                ->withCount('questions')
+                ->orderByRaw('COALESCE(start_time, created_at) ASC')
+                ->limit(6)
+                ->get();
+        } else {
+            $upcomingExams = collect();
+        }
+
         // Track visit (non-blocking)
         $this->trackVisit($request, $school->exists ? $school : null);
 
-        // Return view with school data
-        return view('landing', compact('school'));
+        // Return view with school and exam data
+        return view('landing', compact('school', 'upcomingExams'));
     }
 
     /**
