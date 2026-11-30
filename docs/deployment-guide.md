@@ -7,7 +7,7 @@ Panduan lengkap untuk deploy dan update aplikasi Laravel LMS di VPS (Virtual Pri
 - Ubuntu 20.04/22.04/24.04 LTS
 - PHP 8.2+ dengan ekstensi: mysql, zip, gd, mbstring, curl, xml, bcmath, intl
 - Composer 2.x
-- Node.js 18+ (20 LTS direkomendasikan)
+- Node.js 24 (sesuai `.nvmrc`)
 - MySQL 8.0+
 - Nginx atau Apache
 - SSL Certificate (Let's Encrypt)
@@ -123,7 +123,9 @@ server {
 }
 ```
 
-## Queue Worker (Supervisor)
+## Queue Worker (Supervisor) — WAJIB
+
+> ⚠️ **WAJIB.** Tanpa queue worker, seluruh background job (notifikasi push/database & email, job import Excel, job analytics) **tidak pernah diproses** — job hanya menumpuk di tabel `jobs` dan aplikasi tampak normal tetapi fitur-fitur tersebut diam-diam gagal.
 
 Buat file `/etc/supervisor/conf.d/lms-worker.conf`:
 
@@ -150,7 +152,9 @@ sudo supervisorctl update
 sudo supervisorctl start lms-worker:*
 ```
 
-## Scheduler (Cron)
+## Scheduler (Cron) — WAJIB
+
+> ⚠️ **WAJIB.** Tanpa baris cron ini, **tidak ada** task terjadwal yang berjalan: sertifikat tidak auto-generate, reminder deadline tugas tidak terkirim, user terblokir tidak di-unblock, dan laporan analytics tidak dikirim.
 
 Tambahkan ke crontab (`crontab -e`):
 
@@ -158,10 +162,41 @@ Tambahkan ke crontab (`crontab -e`):
 * * * * * cd /var/www/lms && php artisan schedule:run >> /dev/null 2>&1
 ```
 
-Scheduler menjalankan:
-- Reminder deadline tugas (setiap jam)
-- Auto-unblock user (harian)
-- Cleanup push subscriptions
+Scheduler menjalankan (lihat `routes/console.php`):
+- `certificates:generate` — sertifikat auto-generate untuk enrollment selesai (harian 02:00)
+- `assignments:send-deadline-reminders` — reminder deadline tugas H-24 (setiap jam)
+- `cheating:auto-unblock --days=7` — auto-unblock user setelah 7 hari (harian 01:00)
+- `notifications:cleanup-subscriptions` — cleanup push subscription (mingguan)
+- Laporan analytics harian (08:00), mingguan (Senin 09:00), bulanan (tanggal 1 10:00)
+
+### Daftar Fitur yang Bergantung pada Queue/Cron
+
+Seluruh fitur otomatis berikut **tidak akan berfungsi** tanpa queue worker + cron:
+sertifikat auto-generate, reminder deadline tugas H-24, notifikasi push/database & email,
+auto-unblock user setelah 7 hari, laporan analytics harian/mingguan/bulanan, dan cleanup
+push subscription.
+
+### Verifikasi Cepat Queue & Scheduler
+
+```bash
+# Queue worker: 2 proses RUNNING?
+sudo supervisorctl status lms-worker:*
+
+# Uji proses 1 job secara manual
+cd /var/www/lms && php artisan queue:work --once
+
+# Scheduler: semua task terdaftar?
+cd /var/www/lms && php artisan schedule:list
+
+# Cron schedule:run terpasang (harus tepat 1 baris)?
+crontab -l | grep schedule:run
+
+# Cek error
+tail -n 50 /var/www/lms/storage/logs/laravel.log
+tail -n 50 /var/www/lms/storage/logs/worker.log
+```
+
+Untuk troubleshooting rinci langkah demi langkah, lihat [`docs/vps-supervisor-cron-guide.md`](vps-supervisor-cron-guide.md:1).
 
 ## Troubleshooting
 
@@ -170,6 +205,15 @@ Scheduler menjalankan:
 php artisan optimize:clear
 chmod -R 775 storage bootstrap/cache
 ```
+
+### Fitur Otomatis Tidak Jalan (Sertifikat / Reminder / Notifikasi / Auto-unblock)
+```bash
+# Cek Supervisor (queue worker) & cron
+sudo supervisorctl status
+crontab -l | grep schedule:run
+php artisan schedule:list
+```
+Bila worker tidak RUNNING atau cron tidak terpasang → ikuti bagian **Queue Worker (Supervisor)** dan **Scheduler (Cron)** di atas.
 
 ### Queue Tidak Jalan
 ```bash

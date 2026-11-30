@@ -41,3 +41,7 @@ translate.md
 # Scripts not needed in production
 update-blade-routes.ps1
 update-blade-routes.sh
+
+# Artefak lokal / patch sekali-pakai (bukan bagian aplikasi)
+/lms
+/telkom-import-patch/

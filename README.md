@@ -335,7 +335,7 @@ Sistem mendukung 5 role dengan dua pasang role yang ekuivalen secara permission:
 
 | Teknologi | Versi | Deskripsi |
 |-----------|-------|-----------|
-| **Laravel** | 11.x | PHP framework untuk web applications |
+| **Laravel** | 12.x | PHP framework untuk web applications |
 | **PHP** | 8.2+ | Server-side programming language |
 | **MySQL** | 8.0+ | Relational database management system |
 | **Redis** | 7.x | In-memory data structure store (optional) |
@@ -346,7 +346,7 @@ Sistem mendukung 5 role dengan dua pasang role yang ekuivalen secara permission:
 |-----------|-------|-----------|
 | **Tailwind CSS** | 3.x | Utility-first CSS framework |
 | **Alpine.js** | 3.x | Lightweight JavaScript framework |
-| **Vite** | 5.x | Frontend build tool |
+| **Vite** | 7.x | Frontend build tool |
 | **Chart.js** | 4.x | JavaScript charting library |
 | **SweetAlert2** | 11.x | Beautiful popup boxes |
 | **Font Awesome** | 6.5.1 | Icon library |
@@ -385,7 +385,7 @@ Sistem mendukung 5 role dengan dua pasang role yang ekuivalen secara permission:
 - **OS**: Windows 10/11, macOS 12+, Ubuntu 20.04+
 - **PHP**: 8.2 atau lebih tinggi
 - **Composer**: 2.x
-- **Node.js**: 18.x atau lebih tinggi (20 LTS recommended)
+- **Node.js**: 24.x (sesuai `.nvmrc`)
 - **NPM**: 9.x atau lebih tinggi
 - **Database**: MySQL 8.0+ atau SQLite 3.x
 - **RAM**: 4GB minimum (8GB recommended)
@@ -429,6 +429,39 @@ php-tokenizer
 - **Bandwidth**: 100Mbps+
 - **Backup**: Automated daily backups
 
+#### Layanan Wajib: Queue Worker & Scheduler (JANGAN DILEWATKAN)
+
+Dua proses berikut **WAJIB** berjalan di production. Tanpa keduanya, fitur otomatis aplikasi akan **gagal secara senyap** (tidak ada error di UI, tetapi tidak ada yang terjadi):
+
+- **Queue Worker via Supervisor** — memproses background job (notifikasi push/database & email, job import Excel, job analytics). Tanpa worker, job hanya menumpuk di tabel `jobs` dan **tidak pernah dieksekusi**.
+- **Cron `* * * * * php artisan schedule:run`** — menjalankan Laravel scheduler. Tanpa cron, **tidak ada** task terjadwal yang berjalan.
+
+Fitur yang **bergantung** pada queue/cron:
+
+| Fitur | Dijalankan oleh | Jadwal |
+|-------|-----------------|--------|
+| Sertifikat auto-generate (`certificates:generate`) | Cron → Queue | Harian 02:00 |
+| Reminder deadline tugas H-24 (`assignments:send-deadline-reminders`) | Cron → Queue | Tiap jam |
+| Notifikasi push/database & email | Queue Worker | Real-time |
+| Auto-unblock user setelah 7 hari (`cheating:auto-unblock`) | Cron | Harian 01:00 |
+| Laporan analytics harian/mingguan/bulanan | Cron → Queue | 08:00 / Senin 09:00 / tgl 1 10:00 |
+| Cleanup push subscription (`notifications:cleanup-subscriptions`) | Cron | Mingguan |
+
+Setup lengkap ada di **Step 8** (Supervisor) dan **Step 9** (Cron). Verifikasi cepat:
+
+```bash
+# 1) Queue worker berjalan?
+supervisorctl status
+cd /www/wwwroot/lms && php artisan queue:work --once   # proses 1 job manual untuk uji
+
+# 2) Scheduler terdaftar?
+php artisan schedule:list
+
+# 3) Ada error?
+tail -n 50 storage/logs/laravel.log
+tail -n 50 storage/logs/worker.log
+```
+
 ---
 
 ## 🚀 Setup Development
@@ -445,7 +478,7 @@ php-tokenizer
 # Install Composer
 # Download dari: https://getcomposer.org/download/
 
-# Install Node.js 20 LTS
+# Install Node.js 24 LTS
 # Download dari: https://nodejs.org/
 
 # Install Git
@@ -464,7 +497,7 @@ brew install php@8.2
 brew install composer
 
 # Install Node.js
-brew install node@20
+brew install node@24
 
 # Install MySQL
 brew install mysql
@@ -488,8 +521,8 @@ curl -sS https://getcomposer.org/installer | php
 sudo mv composer.phar /usr/local/bin/composer
 sudo chmod +x /usr/local/bin/composer
 
-# Install Node.js 20 LTS
-curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
+# Install Node.js 24 LTS
+curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -
 sudo apt install -y nodejs
 
 # Install MySQL
@@ -1120,8 +1153,8 @@ composer install --optimize-autoloader --no-dev
 #### 6.3 Install Node.js & Build Assets
 
 ```bash
-# Install Node.js 20 LTS
-curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
+# Install Node.js 24 LTS
+curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
 apt install -y nodejs
 
 # Verify installation
@@ -1286,7 +1319,7 @@ Pastikan:
 
 ### Step 8: Setup Queue Worker
 
-Queue worker diperlukan untuk menjalankan background jobs seperti sending emails, processing imports, dll.
+> ⚠️ **WAJIB.** Queue worker memproses background job: notifikasi push/database & email, job import Excel, dan job analytics. Tanpa Supervisor/queue worker, job hanya menumpuk di tabel `jobs` dan **tidak pernah diproses** — aplikasi tetap terlihat normal, tetapi fitur-fitur tersebut tidak berjalan.
 
 #### 8.1 Create Supervisor Configuration
 
@@ -1357,7 +1390,14 @@ supervisorctl update
 
 ### Step 9: Setup Scheduler (Cron Jobs)
 
-Laravel scheduler diperlukan untuk menjalankan scheduled tasks seperti analytics reports, cleanup, dll.
+> ⚠️ **WAJIB.** Pasang cron `* * * * * php artisan schedule:run`. Tanpa cron, **semua** task terjadwal tidak jalan: sertifikat tidak auto-generate, reminder deadline tugas tidak terkirim, user yang terblokir tidak di-unblock otomatis, dan laporan analytics tidak dikirim.
+
+Scheduler menjalankan (lihat [`routes/console.php`](routes/console.php:1)):
+- `certificates:generate` — sertifikat auto-generate untuk enrollment selesai (harian 02:00)
+- `assignments:send-deadline-reminders` — reminder deadline tugas H-24 (tiap jam)
+- `cheating:auto-unblock --days=7` — auto-unblock user setelah 7 hari (harian 01:00)
+- `notifications:cleanup-subscriptions` — cleanup push subscription (mingguan)
+- Laporan analytics harian (08:00), mingguan (Senin 09:00), bulanan (tgl 1 10:00)
 
 #### 9.1 Setup Cron via aaPanel
 
@@ -2700,6 +2740,8 @@ curl -I https://yourdomain.com
 
 ### Common Issues & Solutions
 
+> ⚠️ **Fitur otomatis tidak jalan?** (sertifikat tidak dibuat otomatis, reminder tidak terkirim, notifikasi tidak muncul, user terblokir tidak di-unblock) — hampir selalu berarti **Supervisor (queue worker)** dan/atau **cron `schedule:run`** tidak berjalan. Cek dulu: `supervisorctl status` dan `crontab -l | grep schedule:run`.
+
 #### 1. 500 Internal Server Error
 
 **Symptoms:**
@@ -3355,7 +3397,7 @@ If applicable, add screenshots.
 **Environment:**
 - OS: [e.g. Ubuntu 22.04]
 - PHP Version: [e.g. 8.3]
-- Laravel Version: [e.g. 11.0]
+- Laravel Version: [e.g. 12.0]
 - Browser: [e.g. Chrome 120]
 ```
 
