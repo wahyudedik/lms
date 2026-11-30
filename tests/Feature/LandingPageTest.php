@@ -143,6 +143,86 @@ class LandingPageTest extends TestCase
         $response->assertDontSee('Ujian Draft Rahasia');
     }
 
+    #[Test]
+    public function test_landing_page_shows_published_exam_created_by_admin_even_if_instructor_differs(): void
+    {
+        $school = School::factory()->create(['is_landing_active' => true]);
+        $otherSchool = School::factory()->create();
+
+        // Admin belongs to the active school but the course instructor belongs to another school.
+        $admin = User::factory()->create(['school_id' => $school->id, 'role' => 'admin']);
+        $instructor = User::factory()->create(['school_id' => $otherSchool->id, 'role' => 'guru']);
+        $course = \App\Models\Course::factory()->create([
+            'instructor_id' => $instructor->id,
+            'status' => 'published',
+        ]);
+
+        \App\Models\Exam::factory()->create([
+            'course_id' => $course->id,
+            'created_by' => $admin->id,
+            'title' => 'Ujian Dibuat Admin Lintas Sekolah',
+            'is_published' => true,
+            'published_at' => now(),
+        ]);
+
+        $response = $this->get('/');
+
+        $response->assertStatus(200);
+        $response->assertSee('Ujian Dibuat Admin Lintas Sekolah');
+    }
+
+    #[Test]
+    public function test_landing_page_shows_published_exam_when_instructor_has_no_school(): void
+    {
+        $school = School::factory()->create(['is_landing_active' => true]);
+
+        // Legacy instructor without a school_id must not hide the exam.
+        $instructor = User::factory()->create(['school_id' => null, 'role' => 'guru']);
+        $course = \App\Models\Course::factory()->create([
+            'instructor_id' => $instructor->id,
+            'status' => 'published',
+        ]);
+
+        \App\Models\Exam::factory()->create([
+            'course_id' => $course->id,
+            'created_by' => $instructor->id,
+            'title' => 'Ujian Tanpa Pengajar',
+            'is_published' => true,
+            'published_at' => now(),
+        ]);
+
+        $response = $this->get('/');
+
+        $response->assertStatus(200);
+        $response->assertSee('Ujian Tanpa Pengajar');
+    }
+
+    #[Test]
+    public function test_landing_page_hides_published_exam_from_another_school(): void
+    {
+        School::factory()->create(['is_landing_active' => true]);
+        $otherSchool = School::factory()->create();
+
+        $instructor = User::factory()->create(['school_id' => $otherSchool->id, 'role' => 'guru']);
+        $course = \App\Models\Course::factory()->create([
+            'instructor_id' => $instructor->id,
+            'status' => 'published',
+        ]);
+
+        \App\Models\Exam::factory()->create([
+            'course_id' => $course->id,
+            'created_by' => $instructor->id,
+            'title' => 'Ujian Milik Sekolah Lain',
+            'is_published' => true,
+            'published_at' => now(),
+        ]);
+
+        $response = $this->get('/');
+
+        $response->assertStatus(200);
+        $response->assertDontSee('Ujian Milik Sekolah Lain');
+    }
+
     /**
      * Create a published course + exam belonging to the given school.
      */

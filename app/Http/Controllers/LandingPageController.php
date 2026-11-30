@@ -65,21 +65,29 @@ class LandingPageController extends Controller
         }
 
         // Load upcoming published exams for the "MAPEL Ujian" section.
-        // Scoped to the active school via course -> instructor -> school_id.
-        if ($school->exists) {
-            $upcomingExams = Exam::query()
-                ->published()
-                ->whereHas('course.instructor', function ($q) use ($school) {
-                    $q->where('school_id', $school->id);
-                })
-                ->with(['course:id,title', 'creator:id,name'])
-                ->withCount('questions')
-                ->orderByRaw('COALESCE(start_time, created_at) ASC')
-                ->limit(6)
-                ->get();
-        } else {
-            $upcomingExams = collect();
-        }
+        //
+        // Tenant scoping is intentionally pragmatic. An exam qualifies when it is
+        // published AND owns a valid course AND is attributable to the active school
+        // through either the course instructor or the exam creator. Instructors whose
+        // own `school_id` is missing (incomplete legacy data, admin-created courses) are
+        // kept so their exams do not silently disappear from the landing page. When
+        // there is no active school (fallback School instance), every published exam
+        // with a valid course is shown.
+        $upcomingExams = Exam::query()
+            ->published()
+            ->whereHas('course')
+            ->when($school->exists, function ($query) use ($school) {
+                $query->where(function ($scope) use ($school) {
+                    $scope->whereHas('course.instructor', fn ($instructor) => $instructor->where('school_id', $school->id))
+                        ->orWhereHas('creator', fn ($creator) => $creator->where('school_id', $school->id))
+                        ->orWhereHas('course.instructor', fn ($instructor) => $instructor->whereNull('school_id'));
+                });
+            })
+            ->with(['course:id,title', 'creator:id,name'])
+            ->withCount('questions')
+            ->orderByRaw('COALESCE(start_time, created_at) ASC')
+            ->limit(6)
+            ->get();
 
         // Track visit (non-blocking)
         $this->trackVisit($request, $school->exists ? $school : null);
