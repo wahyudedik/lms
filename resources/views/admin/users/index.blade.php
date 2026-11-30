@@ -258,6 +258,27 @@
                                 </select>
                             </div>
 
+                            <div class="min-w-40">
+                                <label for="class_id" class="block text-sm font-semibold text-gray-700 mb-2">
+                                    <i class="fas fa-graduation-cap text-gray-400 mr-1"></i>{{ __('Kelas') }}
+                                </label>
+                                <select id="class_id" name="class_id"
+                                    class="block w-full px-4 py-2.5 rounded-lg border border-gray-300 shadow-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500 focus:ring-opacity-50 transition-all duration-150">
+                                    <option value="">{{ __('Semua Kelas') }}</option>
+                                    <option value="none" {{ request('class_id') === 'none' ? 'selected' : '' }}>
+                                        {{ __('Tanpa Kelas') }}
+                                    </option>
+                                    @foreach ($classes as $class)
+                                        <option value="{{ $class->id }}"
+                                            {{ (string) request('class_id') === (string) $class->id ? 'selected' : '' }}>
+                                            {{ $class->name }}@if ($class->education_level)
+                                                ({{ strtoupper($class->education_level) }})
+                                            @endif
+                                        </option>
+                                    @endforeach
+                                </select>
+                            </div>
+
                             <div class="min-w-32">
                                 <label for="status" class="block text-sm font-semibold text-gray-700 mb-2">
                                     <i class="fas fa-toggle-on text-gray-400 mr-1"></i>{{ __('Status') }}
@@ -306,6 +327,9 @@
                                     <th
                                         class="px-6 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
                                         {{ __('Role') }}</th>
+                                    <th
+                                        class="px-6 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
+                                        {{ __('Kelas') }}</th>
                                     <th
                                         class="px-6 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
                                         {{ __('Status') }}</th>
@@ -360,6 +384,24 @@
                                                 class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold {{ $roleColor }}">
                                                 {{ $user->role_display }}
                                             </span>
+                                        </td>
+                                        <td class="px-6 py-4 whitespace-nowrap">
+                                            @if ($user->schoolClass)
+                                                <div class="flex items-center gap-2">
+                                                    <span class="text-sm font-medium text-gray-900">
+                                                        {{ $user->schoolClass->name }}
+                                                    </span>
+                                                    @if ($user->schoolClass->education_level)
+                                                        <span
+                                                            class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-gray-100 text-gray-700 uppercase">
+                                                            {{ $user->schoolClass->education_level }}
+                                                        </span>
+                                                    @endif
+                                                </div>
+                                            @else
+                                                <span
+                                                    class="text-sm text-gray-400 italic">{{ __('Tanpa Kelas') }}</span>
+                                            @endif
                                         </td>
                                         <td class="px-6 py-4 whitespace-nowrap">
                                             <span
@@ -458,7 +500,7 @@
                                     </tr>
                                 @empty
                                     <tr>
-                                        <td colspan="7" class="px-6 py-8 text-center">
+                                        <td colspan="8" class="px-6 py-8 text-center">
                                             <div class="flex flex-col items-center justify-center text-gray-500">
                                                 <i class="fas fa-users text-4xl text-gray-300 mb-3"></i>
                                                 <p class="text-sm font-semibold">{{ __('No users found.') }}</p>

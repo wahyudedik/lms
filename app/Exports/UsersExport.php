@@ -24,7 +24,7 @@ class UsersExport implements FromCollection, WithHeadings, WithMapping, WithStyl
      */
     public function collection()
     {
-        $query = User::query();
+        $query = User::query()->with('schoolClass');
 
         // Apply filters
         if (isset($this->filters['search']) && $this->filters['search']) {
@@ -43,6 +43,17 @@ class UsersExport implements FromCollection, WithHeadings, WithMapping, WithStyl
             $query->where('is_active', $this->filters['status']);
         }
 
+        // Filter by class (sentinel "none" = users without class)
+        if (isset($this->filters['class_id']) && $this->filters['class_id'] !== null && $this->filters['class_id'] !== '') {
+            $classId = $this->filters['class_id'];
+
+            if ($classId === 'none') {
+                $query->whereNull('school_class_id');
+            } elseif (is_numeric($classId)) {
+                $query->where('school_class_id', (int) $classId);
+            }
+        }
+
         return $query->orderBy('created_at', 'desc')->get();
     }
 
@@ -57,6 +68,7 @@ class UsersExport implements FromCollection, WithHeadings, WithMapping, WithStyl
             'Email',
             'Password',
             'Role',
+            'Kelas',
             'Phone',
             'Birth Date',
             'Gender',
@@ -80,6 +92,7 @@ class UsersExport implements FromCollection, WithHeadings, WithMapping, WithStyl
             $user->email,
             '', // Password tidak dapat di-export (tersimpan sebagai hash terenkripsi)
             $user->role_display,
+            $user->schoolClass->name ?? '-',
             $user->phone,
             $user->birth_date ? $user->birth_date->format('Y-m-d') : '',
             $user->gender ? ucfirst($user->gender) : '',
@@ -114,14 +127,15 @@ class UsersExport implements FromCollection, WithHeadings, WithMapping, WithStyl
             'C' => 30,  // Email
             'D' => 20,  // Password
             'E' => 15,  // Role
-            'F' => 20,  // Phone
-            'G' => 15,  // Birth Date
-            'H' => 12,  // Gender
-            'I' => 40,  // Address
-            'J' => 12,  // Status
-            'K' => 15,  // Email Verified
-            'L' => 20,  // Created At
-            'M' => 20,  // Updated At
+            'F' => 20,  // Kelas
+            'G' => 20,  // Phone
+            'H' => 15,  // Birth Date
+            'I' => 12,  // Gender
+            'J' => 40,  // Address
+            'K' => 12,  // Status
+            'L' => 15,  // Email Verified
+            'M' => 20,  // Created At
+            'N' => 20,  // Updated At
         ];
     }
 }

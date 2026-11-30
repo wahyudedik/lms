@@ -23,7 +23,9 @@ class UserController extends Controller
      */
     public function index(Request $request)
     {
-        $query = User::query()->withCount('activeCheatingIncidents');
+        $query = User::query()
+            ->with(['schoolClass:id,name,education_level,is_general'])
+            ->withCount('activeCheatingIncidents');
 
         // Search functionality
         if ($request->has('search') && $request->search) {
@@ -44,7 +46,20 @@ class UserController extends Controller
             $query->where('is_active', $request->status);
         }
 
-        $users = $query->orderBy('created_at', 'desc')->paginate(15);
+        // Filter by class (sentinel "none" = users without class)
+        if ($request->filled('class_id')) {
+            $classId = $request->input('class_id');
+
+            if ($classId === 'none') {
+                $query->whereNull('school_class_id');
+            } elseif (is_numeric($classId)) {
+                $query->where('school_class_id', (int) $classId);
+            }
+        }
+
+        $users = $query->orderBy('created_at', 'desc')
+            ->paginate(15)
+            ->withQueryString();
 
         $classes = SchoolClass::query()
             ->orderByDesc('is_general')
@@ -307,7 +322,7 @@ class UserController extends Controller
      */
     public function export(Request $request)
     {
-        $filters = $request->only(['search', 'role', 'status']);
+        $filters = $request->only(['search', 'role', 'status', 'class_id']);
 
         $filename = 'users_'.date('Y-m-d_H-i-s').'.xlsx';
 
