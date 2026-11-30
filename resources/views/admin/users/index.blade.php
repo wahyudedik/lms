@@ -123,6 +123,43 @@
         </div>
     @endif
 
+    {{-- Detail pengguna yang gagal dihapus saat bulk delete (kegagalan parsial) --}}
+    @if (session('bulk_delete_failed') && count(session('bulk_delete_failed')) > 0)
+        <div class="max-w-7xl mx-auto sm:px-6 lg:px-8 mt-6" x-data="{ show: true }" x-show="show" x-transition.opacity>
+            <div class="bg-red-50 border border-red-200 rounded-lg p-4 shadow-sm">
+                <div class="flex items-start justify-between gap-3">
+                    <div class="flex-1">
+                        <p class="text-sm font-semibold text-red-800">
+                            <i class="fas fa-exclamation-triangle mr-1"></i>
+                            {{ count(session('bulk_delete_failed')) }} pengguna gagal dihapus
+                        </p>
+                        <p class="text-xs text-red-600 mt-1">
+                            {{ __('Pengguna berikut masih memiliki data terkait atau tidak dapat dihapus.') }}
+                        </p>
+                    </div>
+                    <button type="button" @click="show = false"
+                        class="text-red-500 hover:text-red-700 transition-colors cursor-pointer"
+                        aria-label="{{ __('Tutup') }}">
+                        <i class="fas fa-times"></i>
+                    </button>
+                </div>
+                <ul class="mt-3 divide-y divide-red-100 max-h-60 overflow-y-auto">
+                    @foreach (session('bulk_delete_failed') as $failedUser)
+                        <li class="py-2">
+                            <p class="text-sm text-gray-800">
+                                <span class="font-semibold">{{ $failedUser['name'] ?? '-' }}</span>
+                                <span class="text-gray-500">({{ $failedUser['email'] ?? '-' }})</span>
+                            </p>
+                            <p class="text-xs text-red-700 mt-0.5">
+                                {{ $failedUser['reason'] ?? __('Tidak dapat dihapus.') }}
+                            </p>
+                        </li>
+                    @endforeach
+                </ul>
+            </div>
+        </div>
+    @endif
+
     <div class="py-12" x-data="{
         selectedIds: [],
         selectedClassId: '',

@@ -8,7 +8,9 @@ use App\Jobs\ImportUsersJob;
 use App\Models\SchoolClass;
 use App\Models\User;
 use App\Models\UserImport;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -257,7 +259,11 @@ class UserController extends Controller
     }
 
     /**
-     * Remove multiple users in bulk
+     * Remove multiple users in bulk.
+     *
+     * Kebijakan: kegagalan satu user tidak boleh menggagalkan seluruh batch.
+     * User yang memenuhi syarat dihapus, sisanya dilaporkan lewat session
+     * `bulk_delete_failed` dengan nama + alasan yang informatif.
      */
     public function destroyBulk(Request $request)
     {
@@ -267,25 +273,189 @@ class UserController extends Controller
         ]);
 
         $ids = $validated['ids'];
+        $currentUserId = (int) auth()->id();
 
-        // Prevent admin from deleting themselves
-        if (in_array(auth()->id(), $ids)) {
-            return redirect()->route('admin.users.index')
-                ->with('error', 'Anda tidak dapat menghapus akun Anda sendiri.');
+        $deleted = [];
+        $failed = [];
+
+        // Pisahkan akun sendiri dari batch. Jangan batalkan batch: akun sendiri
+        // dilaporkan gagal, sedangkan user lain tetap diproses.
+        $otherIds = [];
+        foreach ($ids as $id) {
+            if ((int) $id === $currentUserId) {
+                $me = auth()->user();
+                $failed[] = [
+                    'id' => $me->id,
+                    'name' => $me->name,
+                    'email' => $me->email,
+                    'reason' => 'Akun sendiri tidak dapat dihapus.',
+                ];
+
+                continue;
+            }
+
+            $otherIds[] = $id;
         }
 
-        // Delete users and their photos
-        $users = User::whereIn('id', $ids)->get();
-        $count = $users->count();
+        $users = User::whereIn('id', $otherIds)->get();
 
         /** @var \App\Models\User $user */
         foreach ($users as $user) {
-            $user->deleteProfilePhoto();
-            $user->delete();
+            // Pre-check relasi kepemilikan berat. Menghapus user dengan konten
+            // miliknya akan menghancurkan data lewat CASCADE, jadi tolak lebih awal.
+            $relationReason = $this->describeOwnedRelations($user);
+            if ($relationReason !== '') {
+                $failed[] = [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'reason' => $relationReason,
+                ];
+
+                continue;
+            }
+
+            try {
+                DB::transaction(function () use ($user) {
+                    // Kegagalan storage TIDAK boleh menggagalkan penghapusan user.
+                    try {
+                        $user->deleteProfilePhoto();
+                    } catch (\Throwable $e) {
+                        Log::warning('Bulk delete: gagal menghapus foto profil, lanjut hapus user.', [
+                            'user_id' => $user->id,
+                            'error' => $e->getMessage(),
+                        ]);
+                    }
+
+                    $user->delete();
+                });
+
+                $deleted[] = $user->name;
+            } catch (QueryException $e) {
+                $code = (string) $e->getCode();
+                $message = $e->getMessage();
+                $lowerMessage = strtolower($message);
+
+                $isForeignKey = $code === '23000'
+                    || str_contains($lowerMessage, 'foreign key')
+                    || str_contains($lowerMessage, 'cannot delete or update a parent row')
+                    || str_contains($lowerMessage, 'foreign key constraint failed');
+
+                $isLockIssue = in_array($code, ['40001', 'HY000'], true)
+                    && (str_contains($lowerMessage, 'deadlock') || str_contains($lowerMessage, 'lock wait timeout'));
+
+                if ($isForeignKey) {
+                    $reason = 'Masih memiliki data terkait di sistem.';
+
+                    // Coba beri konteks tabel jika driver menyertakannya.
+                    if (preg_match('/on table `(\w+)`/i', $message, $matches)) {
+                        $reason = "Masih memiliki data terkait di sistem (tabel: {$matches[1]}).";
+                    }
+
+                    $failed[] = [
+                        'id' => $user->id,
+                        'name' => $user->name,
+                        'email' => $user->email,
+                        'reason' => $reason,
+                    ];
+                } elseif ($isLockIssue) {
+                    $failed[] = [
+                        'id' => $user->id,
+                        'name' => $user->name,
+                        'email' => $user->email,
+                        'reason' => 'Sedang digunakan proses lain, coba lagi.',
+                    ];
+                } else {
+                    $failed[] = [
+                        'id' => $user->id,
+                        'name' => $user->name,
+                        'email' => $user->email,
+                        'reason' => 'Gagal dihapus (error internal).',
+                    ];
+
+                    Log::error('Bulk delete user gagal (QueryException).', [
+                        'user_id' => $user->id,
+                        'error' => $message,
+                    ]);
+                }
+            } catch (\Throwable $e) {
+                $failed[] = [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'reason' => 'Gagal dihapus (error internal).',
+                ];
+
+                Log::error('Bulk delete user gagal (unexpected error).', [
+                    'user_id' => $user->id,
+                    'error' => $e->getMessage(),
+                ]);
+            }
         }
 
-        return redirect()->route('admin.users.index')
-            ->with('success', "{$count} pengguna berhasil dihapus secara massal.");
+        $deletedCount = count($deleted);
+        $failedCount = count($failed);
+
+        if ($failedCount > 0) {
+            Log::warning('Bulk delete user selesai dengan kegagalan parsial.', [
+                'deleted_count' => $deletedCount,
+                'failed_count' => $failedCount,
+                'failed' => array_map(
+                    fn (array $item) => ['id' => $item['id'], 'reason' => $item['reason']],
+                    $failed
+                ),
+            ]);
+        }
+
+        $redirect = redirect()->route('admin.users.index');
+
+        if ($deletedCount > 0) {
+            $suffix = $failedCount > 0 ? ", {$failedCount} gagal." : '.';
+            $redirect->with('success', "{$deletedCount} pengguna berhasil dihapus{$suffix}");
+        } elseif ($failedCount > 0) {
+            $redirect->with('error', "Tidak ada pengguna yang dapat dihapus. {$failedCount} gagal.");
+        }
+
+        if ($failedCount > 0) {
+            $redirect->with('bulk_delete_failed', $failed);
+        }
+
+        return $redirect;
+    }
+
+    /**
+     * Bangun alasan kegagalan jika user masih memiliki relasi kepemilikan berat.
+     *
+     * Mengembalikan string kosong bila user tidak memiliki relasi tersebut dan
+     * aman untuk dihapus.
+     */
+    private function describeOwnedRelations(User $user): string
+    {
+        $checks = [
+            'kursus' => DB::table('courses')->where('instructor_id', $user->id)->count(),
+            'ujian' => DB::table('exams')->where('created_by', $user->id)->count(),
+            'materi' => DB::table('materials')->where('created_by', $user->id)->count(),
+            'tugas' => DB::table('assignments')->where('created_by', $user->id)->count(),
+            'bank soal' => DB::table('question_bank')->where('created_by', $user->id)->count(),
+            'kategori forum' => DB::table('forum_categories')->where('created_by', $user->id)->count(),
+            'kartu informasi' => DB::table('information_cards')->where('created_by', $user->id)->count(),
+        ];
+
+        $parts = [];
+        foreach ($checks as $label => $count) {
+            if ($count > 0) {
+                $parts[] = "{$count} {$label}";
+            }
+        }
+
+        if ($parts === []) {
+            return '';
+        }
+
+        $last = array_pop($parts);
+        $sentence = $parts === [] ? $last : implode(', ', $parts).' dan '.$last;
+
+        return 'Masih memiliki '.$sentence.'.';
     }
 
     /**

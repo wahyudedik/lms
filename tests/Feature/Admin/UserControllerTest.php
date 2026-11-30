@@ -4,6 +4,7 @@ namespace Tests\Feature\Admin;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Storage;
 
 uses(RefreshDatabase::class);
 
@@ -64,7 +65,7 @@ test('non-admin user cannot bulk delete users', function () {
     expect(User::whereIn('id', $userIds)->count())->toBe(3);
 });
 
-test('admin cannot bulk delete their own account', function () {
+test('bulk delete keeps other users when admin includes own account', function () {
     // Create admin user
     $admin = User::factory()->create([
         'role' => 'admin',
@@ -84,11 +85,133 @@ test('admin cannot bulk delete their own account', function () {
         ]);
 
     $response->assertRedirect(route('admin.users.index'));
-    $response->assertSessionHas('error', 'Anda tidak dapat menghapus akun Anda sendiri.');
 
-    // Assert both users still exist
+    // Admin reported as failed with a clear reason
+    $response->assertSessionHas('bulk_delete_failed', function ($failed) use ($admin) {
+        return collect($failed)->contains(
+            fn ($item) => (int) $item['id'] === $admin->id
+                && $item['reason'] === 'Akun sendiri tidak dapat dihapus.'
+        );
+    });
+
+    // Other user is still deleted
+    expect(User::find($user->id))->toBeNull();
     expect(User::find($admin->id))->not->toBeNull();
-    expect(User::find($user->id))->not->toBeNull();
+
+    // Successful part of the batch still reported
+    $response->assertSessionHas('success');
+});
+
+test('bulk delete partially succeeds when a user has owned relations', function () {
+    $admin = User::factory()->create([
+        'role' => 'admin',
+        'email_verified_at' => now(),
+        'is_active' => true,
+    ]);
+
+    $plainUsers = User::factory()->count(2)->create(['is_active' => true]);
+    $owner = User::factory()->create(['is_active' => true]);
+
+    // Owner has a course => pre-check must block deletion.
+    \App\Models\Course::factory()->create(['instructor_id' => $owner->id]);
+
+    $response = $this->actingAs($admin)
+        ->post(route('admin.users.bulk-destroy'), [
+            'ids' => $plainUsers->pluck('id')->push($owner->id)->all(),
+        ]);
+
+    $response->assertRedirect(route('admin.users.index'));
+    $response->assertSessionHas('success');
+
+    // The two plain users are gone, the owner remains.
+    expect(User::whereIn('id', $plainUsers->pluck('id'))->count())->toBe(0);
+    expect(User::find($owner->id))->not->toBeNull();
+
+    $response->assertSessionHas('bulk_delete_failed', function ($failed) use ($owner) {
+        return count($failed) === 1
+            && (int) $failed[0]['id'] === $owner->id
+            && str_contains($failed[0]['reason'], 'kursus');
+    });
+});
+
+test('bulk delete fails for all users with owned relations', function () {
+    $admin = User::factory()->create([
+        'role' => 'admin',
+        'email_verified_at' => now(),
+        'is_active' => true,
+    ]);
+
+    $owners = User::factory()->count(2)->create(['is_active' => true]);
+
+    foreach ($owners as $owner) {
+        \App\Models\Course::factory()->create(['instructor_id' => $owner->id]);
+    }
+
+    $response = $this->actingAs($admin)
+        ->post(route('admin.users.bulk-destroy'), [
+            'ids' => $owners->pluck('id')->all(),
+        ]);
+
+    $response->assertRedirect(route('admin.users.index'));
+    $response->assertSessionHas('error');
+
+    // Nothing was deleted.
+    expect(User::whereIn('id', $owners->pluck('id'))->count())->toBe(2);
+
+    $response->assertSessionHas('bulk_delete_failed', function ($failed) use ($owners) {
+        $failedIds = collect($failed)->pluck('id')->map(fn ($id) => (int) $id)->sort()->values();
+
+        return $failedIds->all() === $owners->pluck('id')->map(fn ($id) => (int) $id)->sort()->values()->all();
+    });
+});
+
+test('bulk delete succeeds for users without owned relations', function () {
+    $admin = User::factory()->create([
+        'role' => 'admin',
+        'email_verified_at' => now(),
+        'is_active' => true,
+    ]);
+
+    $users = User::factory()->count(3)->create(['is_active' => true]);
+    $userIds = $users->pluck('id')->all();
+
+    $response = $this->actingAs($admin)
+        ->post(route('admin.users.bulk-destroy'), [
+            'ids' => $userIds,
+        ]);
+
+    $response->assertRedirect(route('admin.users.index'));
+    $response->assertSessionHas('success');
+    $response->assertSessionMissing('bulk_delete_failed');
+
+    expect(User::whereIn('id', $userIds)->count())->toBe(0);
+});
+
+test('bulk delete still removes user when profile photo file is missing', function () {
+    Storage::fake('public');
+    Storage::fake(config('filesystems.default'));
+
+    $admin = User::factory()->create([
+        'role' => 'admin',
+        'email_verified_at' => now(),
+        'is_active' => true,
+    ]);
+
+    $user = User::factory()->create([
+        'is_active' => true,
+        'profile_photo' => 'missing-avatar.jpg',
+    ]);
+
+    $response = $this->actingAs($admin)
+        ->post(route('admin.users.bulk-destroy'), [
+            'ids' => [$user->id],
+        ]);
+
+    $response->assertRedirect(route('admin.users.index'));
+    $response->assertSessionHas('success');
+    $response->assertSessionMissing('bulk_delete_failed');
+
+    expect(User::find($user->id))->toBeNull();
 });
 
 test('bulk delete validation fails with invalid IDs', function () {
@@ -264,7 +387,7 @@ test('admin can search users with empty role and status filters', function () {
 
     $response->assertStatus(200);
     $response->assertViewHas('users');
-    
+
     $users = $response->viewData('users');
     expect($users->contains($student))->toBeTrue();
 });
