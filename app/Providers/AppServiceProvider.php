@@ -17,6 +17,7 @@ use App\Models\Material;
 use App\Models\MaterialAttendance;
 use App\Models\Question;
 use App\Models\QuestionBank;
+use App\Models\SchoolClass;
 use App\Models\Setting;
 use App\Observers\EnrollmentObserver;
 use App\Policies\AssignmentPolicy;
@@ -32,6 +33,7 @@ use App\Policies\MaterialAttendancePolicy;
 use App\Policies\MaterialPolicy;
 use App\Policies\QuestionBankPolicy;
 use App\Policies\QuestionPolicy;
+use App\Policies\SchoolClassPolicy;
 use App\Services\MentionParser;
 use DateTimeZone;
 use Illuminate\Support\Facades\App;
@@ -80,6 +82,7 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(InformationCard::class, InformationCardPolicy::class);
         Gate::policy(ForumThread::class, ForumThreadPolicy::class);
         Gate::policy(ForumReply::class, ForumReplyPolicy::class);
+        Gate::policy(SchoolClass::class, SchoolClassPolicy::class);
 
         // Log all authorization checks to authorization_logs table
         Gate::after(function ($user, $ability, $result, $arguments) {

@@ -34,6 +34,15 @@ class SchoolClass extends Model
         return $this->hasMany(User::class, 'school_class_id');
     }
 
+    /**
+     * Siswa/mahasiswa yang tergabung dalam kelas ini.
+     */
+    public function students()
+    {
+        return $this->hasMany(User::class, 'school_class_id')
+            ->whereIn('role', ['siswa', 'mahasiswa']);
+    }
+
     public function getEducationLevelLabelAttribute(): string
     {
         if ($this->is_general) {

@@ -91,6 +91,11 @@ Route::middleware(['auth', 'verified', 'role:admin', 'log.admin'])->prefix('admi
 
     // Class Management
     Route::resource('classes', App\Http\Controllers\Admin\SchoolClassController::class)->except(['show']);
+    Route::get('classes/{class}', [App\Http\Controllers\Admin\SchoolClassController::class, 'show'])
+        ->name('classes.show')
+        ->whereNumber('class');
+    Route::delete('classes/{class}/users/{user}', [App\Http\Controllers\Admin\SchoolClassController::class, 'removeUser'])
+        ->name('classes.users.destroy');
 
     // Cheating incidents
     Route::get('cheating-incidents/export', [App\Http\Controllers\Admin\CheatingIncidentController::class, 'export'])->name('cheating-incidents.export');

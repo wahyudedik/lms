@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\SchoolClass;
+use App\Models\User;
 use Illuminate\Http\Request;
 
 class SchoolClassController extends Controller
@@ -57,6 +58,35 @@ class SchoolClassController extends Controller
         ]);
 
         return redirect()->route('admin.classes.index')->with('success', __('Class created successfully.'));
+    }
+
+    public function show(SchoolClass $class)
+    {
+        $this->authorize('view', $class);
+
+        $users = $class->students()->orderBy('name')->paginate(25);
+        $class->loadCount('students');
+
+        return view('admin.classes.show', compact('class', 'users'));
+    }
+
+    /**
+     * Hapus seorang user (siswa/mahasiswa) dari kelas.
+     */
+    public function removeUser(SchoolClass $class, User $user)
+    {
+        $this->authorize('removeUser', [$class, $user]);
+
+        abort_unless((int) $user->school_class_id === (int) $class->id, 404);
+        abort_unless(in_array($user->role, ['siswa', 'mahasiswa'], true), 403);
+
+        if ($class->is_general) {
+            return back()->with('error', __('User tidak dapat dihapus dari kelas umum.'));
+        }
+
+        $user->update(['school_class_id' => null]);
+
+        return back()->with('success', __('User berhasil dihapus dari kelas.'));
     }
 
     public function edit(SchoolClass $class)
