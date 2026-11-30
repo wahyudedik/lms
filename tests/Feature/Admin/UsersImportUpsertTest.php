@@ -26,7 +26,7 @@ uses(RefreshDatabase::class);
  */
 function usersImportCreateUploadFile(array $dataRows): UploadedFile
 {
-    $headers = ['name', 'email', 'role', 'phone', 'birth_date', 'gender', 'address', 'status'];
+    $headers = ['name', 'email', 'role', 'kelas', 'phone', 'birth_date', 'gender', 'address', 'status'];
 
     $sheetRows = [$headers];
     foreach ($dataRows as $row) {

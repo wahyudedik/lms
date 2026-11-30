@@ -2,6 +2,7 @@
 
 namespace App\Imports;
 
+use App\Models\SchoolClass;
 use App\Models\User;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Hash;
@@ -46,6 +47,12 @@ class UsersImport implements SkipsEmptyRows, SkipsOnError, SkipsOnFailure, ToMod
     protected int $currentRowNumber = 0;
 
     /**
+     * Cache map nama kelas (ternormalisasi) -> daftar kandidat SchoolClass.
+     * Di-lazy-load sekali per instance import agar resolusi nama kelas tidak N+1.
+     */
+    protected ?array $classMap = null;
+
+    /**
      * Normalisasi data baris SEBELUM validasi oleh Maatwebsite Excel.
      *
      * Menangani masalah yang menyebabkan kegagalan massal pada import produksi:
@@ -70,7 +77,7 @@ class UsersImport implements SkipsEmptyRows, SkipsOnError, SkipsOnFailure, ToMod
         }
 
         // Trim semua kolom teks; string kosong -> null (agar lolos rule nullable/required yang benar)
-        $stringFields = ['id', 'name', 'email', 'password', 'role', 'phone', 'birth_date', 'gender', 'address', 'status', 'username'];
+        $stringFields = ['id', 'name', 'email', 'password', 'role', 'kelas', 'phone', 'birth_date', 'gender', 'address', 'status', 'username'];
         foreach ($stringFields as $field) {
             if (isset($row[$field]) && is_string($row[$field])) {
                 $trimmed = trim($row[$field]);
@@ -89,7 +96,7 @@ class UsersImport implements SkipsEmptyRows, SkipsOnError, SkipsOnFailure, ToMod
         }
 
         // Konversi scalar (mis. Excel numeric) menjadi string agar bisa dinormalkan
-        foreach (['role', 'gender', 'status'] as $field) {
+        foreach (['role', 'gender', 'status', 'kelas'] as $field) {
             if (isset($row[$field]) && ! is_string($row[$field]) && ! is_bool($row[$field])) {
                 $row[$field] = (string) $row[$field];
             } elseif (isset($row[$field]) && is_bool($row[$field])) {
@@ -151,6 +158,27 @@ class UsersImport implements SkipsEmptyRows, SkipsOnError, SkipsOnFailure, ToMod
             }
         }
 
+        // Resolusi kolom `kelas` (NAMA kelas) -> school_class_id.
+        // Kosong / '-' => tidak menyentuh school_class_id (update: pertahankan lama,
+        // create: fallback SchoolClass::general() untuk siswa/mahasiswa).
+        //
+        // Catatan penting: exception dari resolveClassId() TIDAK dibiarkan naik dari
+        // sini, karena prepareForValidation() tidak berada dalam try/catch internal
+        // Maatwebsite sehingga exception akan menggagalkan SELURUH file. Baris dengan
+        // nama kelas ambigu/tidak ditemukan ditandai gagal oleh rule `kelas` di
+        // rules() (validation failure per baris), bukan exception.
+        //
+        // Kolom `kelas` sengaja TIDAK di-unset di sini agar rule validasinya sempat
+        // berjalan; kolom ini diabaikan oleh model().
+        if (array_key_exists('kelas', $row)) {
+            try {
+                $row['school_class_id'] = $this->resolveClassId($row['kelas']);
+            } catch (\Exception $e) {
+                // Biarkan rule `kelas` yang melaporkan pesan spesifik per baris.
+                $row['school_class_id'] = null;
+            }
+        }
+
         return $row;
     }
 
@@ -208,6 +236,12 @@ class UsersImport implements SkipsEmptyRows, SkipsOnError, SkipsOnFailure, ToMod
             $user->address = $row['address'] ?? null;
             $user->is_active = $this->mapStatus($row['status'] ?? ($user->is_active ? 'active' : 'inactive'));
 
+            // Jangan pernah me-null-kan kelas existing saat kolom `kelas` kosong:
+            // resolveClassId() mengembalikan null dan isset() bernilai false untuk null.
+            if (isset($row['school_class_id'])) {
+                $user->school_class_id = (int) $row['school_class_id'];
+            }
+
             $user->save();
 
             $this->updatedCount++;
@@ -228,6 +262,9 @@ class UsersImport implements SkipsEmptyRows, SkipsOnError, SkipsOnFailure, ToMod
             'email' => $email,
             'password' => Hash::make($password),
             'role' => $this->mapRole($row['role'] ?? 'siswa'),
+            'school_class_id' => $row['school_class_id']
+                ?? (in_array($this->mapRole($row['role'] ?? 'siswa'), ['siswa', 'mahasiswa'], true)
+                    ? SchoolClass::general()->id : null),
             'phone' => $row['phone'] ?? null,
             'birth_date' => $this->parseDate($row['birth_date'] ?? null),
             'gender' => $this->mapGender($row['gender'] ?? null),
@@ -256,6 +293,8 @@ class UsersImport implements SkipsEmptyRows, SkipsOnError, SkipsOnFailure, ToMod
             'name' => 'required|string|max:255',
             'email' => 'required|email|max:255',
             'role' => 'nullable|string|in:admin,guru,siswa,dosen,mahasiswa',
+            'school_class_id' => 'nullable|integer|exists:school_classes,id',
+            'kelas' => ['nullable', 'string', 'max:255', $this->validateClassNameRule()],
             'phone' => 'nullable|string|max:20',
             'birth_date' => 'nullable|date',
             'gender' => 'nullable|string|in:laki-laki,perempuan',
@@ -277,6 +316,10 @@ class UsersImport implements SkipsEmptyRows, SkipsOnError, SkipsOnFailure, ToMod
             'email.email' => 'Format email tidak valid',
             'email.max' => 'Email maksimal 255 karakter',
             'role.in' => 'Role harus salah satu dari: admin, guru, siswa, dosen, mahasiswa',
+            'school_class_id.integer' => 'Kelas tidak valid',
+            'school_class_id.exists' => 'Kelas tidak ditemukan',
+            'kelas.string' => 'Nama kelas harus berupa teks',
+            'kelas.max' => 'Nama kelas maksimal 255 karakter',
             'phone.max' => 'Nomor telepon maksimal 20 karakter',
             'birth_date.date' => 'Format tanggal lahir tidak valid (gunakan YYYY-MM-DD)',
             'gender.in' => 'Jenis kelamin harus salah satu dari: laki-laki, perempuan',
@@ -326,6 +369,79 @@ class UsersImport implements SkipsEmptyRows, SkipsOnError, SkipsOnFailure, ToMod
         }
 
         return $value;
+    }
+
+    /**
+     * Rule validasi kolom `kelas`: memastikan nama kelas dapat diresolusi
+     * (ditemukan & tidak ambigu). Pemetaan nama -> id sudah dikerjakan di
+     * prepareForValidation(); rule ini hanya memvalidasi + memberi pesan
+     * per baris, memanfaatkan cache classMap() sehingga tanpa query tambahan.
+     *
+     * @return \Closure(string, mixed, \Closure(string): void): void
+     */
+    private function validateClassNameRule(): \Closure
+    {
+        return function (string $attribute, mixed $value, \Closure $fail): void {
+            if ($value === null || $value === '') {
+                return;
+            }
+
+            try {
+                $this->resolveClassId(is_string($value) ? $value : (string) $value);
+            } catch (\Exception $e) {
+                $fail($e->getMessage());
+            }
+        };
+    }
+
+    /**
+     * Peta nama kelas ternormalisasi -> daftar kandidat SchoolClass.
+     * Di-cache sekali agar import ribuan baris tidak melakukan query berulang.
+     *
+     * @return array<string, \Illuminate\Support\Collection<int, \App\Models\SchoolClass>>
+     */
+    private function classMap(): array
+    {
+        return $this->classMap ??= SchoolClass::query()
+            ->get(['id', 'name', 'education_level', 'is_general'])
+            ->groupBy(fn ($c) => mb_strtolower(preg_replace('/\s+/', ' ', trim($c->name))))
+            ->map(fn ($g) => $g->values())
+            ->all();
+    }
+
+    /**
+     * Resolusi NAMA kelas (case-insensitive, toleran spasi ganda) menjadi id.
+     *
+     * - null / '' / '-' => null (jangan sentuh school_class_id)
+     * - tepat 1 kandidat => id kelas
+     * - >1 kandidat     => exception "ambigu"
+     * - 0 kandidat      => exception "tidak ditemukan"
+     *
+     * @throws \Exception bila nama kelas ambigu atau tidak ditemukan
+     */
+    private function resolveClassId(?string $name): ?int
+    {
+        if ($name === null) {
+            return null;
+        }
+
+        $normalized = mb_strtolower(preg_replace('/\s+/', ' ', trim($name)) ?? '');
+
+        if ($normalized === '' || $normalized === '-') {
+            return null;
+        }
+
+        $candidates = $this->classMap()[$normalized] ?? [];
+
+        if (count($candidates) === 0) {
+            throw new \Exception("Kelas '{$name}' tidak ditemukan.");
+        }
+
+        if (count($candidates) > 1) {
+            throw new \Exception("Kelas '{$name}' ambigu (".count($candidates).' kelas dengan nama sama).');
+        }
+
+        return (int) $candidates[0]->id;
     }
 
     /**

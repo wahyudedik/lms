@@ -334,7 +334,15 @@ class UserController extends Controller
      */
     public function importForm()
     {
-        return view('admin.users.import');
+        // Daftar nama kelas valid ditampilkan sebagai referensi agar admin
+        // menuliskan nama persis (case-insensitive) pada kolom `kelas`.
+        $classes = SchoolClass::query()
+            ->orderByDesc('is_general')
+            ->orderBy('education_level')
+            ->orderBy('name')
+            ->pluck('name');
+
+        return view('admin.users.import', compact('classes'));
     }
 
     /**
@@ -436,10 +444,14 @@ class UserController extends Controller
         $sheet = $spreadsheet->getActiveSheet();
 
         // === Header Row ===
+        // Urutan kolom: A name | B email | C role | D kelas | E phone | F birth_date
+        // G gender | H address | I status. Header harus slug (lowercase) karena
+        // dibaca oleh WithHeadingRow (kelas -> nama kelas, bukan id).
         $headers = [
             'name',
             'email',
             'role',
+            'kelas',
             'phone',
             'birth_date',
             'gender',
@@ -449,12 +461,17 @@ class UserController extends Controller
 
         $sheet->fromArray($headers, null, 'A1');
 
+        // Huruf kolom terakhir dihitung dinamis agar penambahan kolom berikutnya
+        // tidak memerlukan perubahan hardcode rentang style.
+        $lastCol = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex(count($headers));
+
         // === Panduan Format di Baris 2 (sebagai referensi, akan dihapus setelah diisi) ===
         $guideData = [
             [
                 'Nama Lengkap',
                 'email@contoh.com',
                 'admin/guru/siswa/dosen/mahasiswa',
+                'Kelas 10A',
                 '081234567890',
                 'YYYY-MM-DD',
                 'laki-laki/perempuan',
@@ -481,7 +498,7 @@ class UserController extends Controller
                 'horizontal' => \PhpOffice\PhpSpreadsheet\Style\Alignment::HORIZONTAL_CENTER,
             ],
         ];
-        $sheet->getStyle('A1:H1')->applyFromArray($headerStyle);
+        $sheet->getStyle("A1:{$lastCol}1")->applyFromArray($headerStyle);
 
         // Guide row style - abu-abu muda, italic
         $guideStyle = [
@@ -495,7 +512,7 @@ class UserController extends Controller
                 'startColor' => ['rgb' => 'F2F2F2'],
             ],
         ];
-        $sheet->getStyle('A2:H2')->applyFromArray($guideStyle);
+        $sheet->getStyle("A2:{$lastCol}2")->applyFromArray($guideStyle);
 
         // Border untuk header dan guide
         $borderStyle = [
@@ -506,25 +523,34 @@ class UserController extends Controller
                 ],
             ],
         ];
-        $sheet->getStyle('A1:H2')->applyFromArray($borderStyle);
+        $sheet->getStyle("A1:{$lastCol}2")->applyFromArray($borderStyle);
 
         // Auto size columns
-        foreach (range('A', 'H') as $col) {
+        foreach (range('A', $lastCol) as $col) {
             $sheet->getColumnDimension($col)->setAutoSize(true);
         }
 
         // Add notes di bawah guide
         $sheet->setCellValue('A4', 'Catatan:');
         $sheet->getStyle('A4')->getFont()->setBold(true)->setSize(11);
-        $sheet->setCellValue('A5', '1. Kolom wajib diisi: name, email, role');
-        $sheet->setCellValue('A6', '2. Kolom opsional: phone, birth_date, gender, address, status (boleh dikosongkan)');
-        $sheet->setCellValue('A7', '3. Role yang didukung: admin, guru, siswa, dosen, mahasiswa');
-        $sheet->setCellValue('A8', '4. Gender yang didukung: laki-laki, perempuan');
-        $sheet->setCellValue('A9', '5. Status yang didukung: active, inactive');
-        $sheet->setCellValue('A10', '6. Format tanggal: YYYY-MM-DD (contoh: 2000-01-01)');
-        $sheet->setCellValue('A11', '7. Semua user akan mendapat password default: LMS2024@Pass');
-        $sheet->setCellValue('A12', '8. Baris abu-abu (baris 2) adalah panduan format, silakan dihapus sebelum diisi');
-        $sheet->getStyle('A5:A12')->getFont()->setSize(10);
+
+        $notes = [
+            '1. Kolom wajib diisi: name, email, role',
+            '2. Kolom opsional: kelas, phone, birth_date, gender, address, status (boleh dikosongkan)',
+            '3. Kolom `kelas`: isi NAMA kelas persis seperti di menu Kelas. Kosongkan bila tidak ingin mengubah. Nama tidak dikenal/ambigu → baris gagal.',
+            '4. Role yang didukung: admin, guru, siswa, dosen, mahasiswa',
+            '5. Gender yang didukung: laki-laki, perempuan',
+            '6. Status yang didukung: active, inactive',
+            '7. Format tanggal: YYYY-MM-DD (contoh: 2000-01-01)',
+            '8. Semua user akan mendapat password default: LMS2024@Pass',
+            '9. Baris abu-abu (baris 2) adalah panduan format, silakan dihapus sebelum diisi',
+        ];
+
+        $notesStartRow = 5;
+        foreach ($notes as $offset => $note) {
+            $sheet->setCellValue('A'.($notesStartRow + $offset), $note);
+        }
+        $sheet->getStyle('A'.$notesStartRow.':A'.($notesStartRow + count($notes) - 1))->getFont()->setSize(10);
 
         // Save and download
         $writer = new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet);

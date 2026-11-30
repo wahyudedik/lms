@@ -39,6 +39,8 @@
                     <li><strong>{{ __('Kolom opsional (boleh dikosongkan):') }}</strong> <span
                             class="inline-flex gap-1 flex-wrap">
                             <span
+                                class="inline-block px-2 py-0.5 bg-yellow-100 text-yellow-800 rounded font-mono text-xs">kelas</span>
+                            <span
                                 class="inline-block px-2 py-0.5 bg-gray-100 text-gray-700 rounded font-mono text-xs">phone</span>
                             <span
                                 class="inline-block px-2 py-0.5 bg-gray-100 text-gray-700 rounded font-mono text-xs">birth_date</span>
@@ -66,10 +68,31 @@
                     </li>
                     <li><strong>{{ __('Format tanggal:') }}</strong> <span class="font-mono text-xs">YYYY-MM-DD</span>
                         {{ __('(contoh: 2000-01-01)') }}</li>
+                    <li><strong>{{ __('Kolom kelas:') }}</strong>
+                        {{ __('isi NAMA kelas persis seperti di menu Kelas (tidak membedakan huruf besar/kecil). Kosongkan bila tidak ingin mengubah kelas. Nama kelas tidak dikenal atau ambigu akan membuat baris tersebut gagal.') }}
+                    </li>
+                    <li><strong>{{ __('Kelas default:') }}</strong>
+                        {{ __('siswa/mahasiswa baru tanpa kelas otomatis masuk ke Kelas Umum') }}
+                    </li>
                     <li><strong>{{ __('Ukuran file maksimal:') }}</strong> 10MB</li>
                     <li>{{ __('Baris abu-abu di template adalah panduan format, silakan dihapus sebelum mengisi data') }}
                     </li>
                 </ol>
+
+                @if (isset($classes) && $classes->isNotEmpty())
+                    <div class="mt-5 pt-4 border-t border-blue-200">
+                        <p class="text-sm font-semibold text-blue-900 mb-2">
+                            <i class="fas fa-school text-blue-700 mr-1"></i>
+                            {{ __('Nama kelas yang valid (tulis persis pada kolom kelas):') }}
+                        </p>
+                        <div class="flex flex-wrap gap-1 max-h-40 overflow-y-auto">
+                            @foreach ($classes as $className)
+                                <span
+                                    class="inline-block px-2 py-0.5 bg-white border border-blue-300 text-blue-800 rounded font-mono text-xs">{{ $className }}</span>
+                            @endforeach
+                        </div>
+                    </div>
+                @endif
             </div>
 
             <!-- Password Info Card -->

@@ -25,7 +25,7 @@ uses(RefreshDatabase::class);
  */
 function userQueueImportCreateUploadFile(array $dataRows): UploadedFile
 {
-    $headers = ['name', 'email', 'role', 'phone', 'birth_date', 'gender', 'address', 'status'];
+    $headers = ['name', 'email', 'role', 'kelas', 'phone', 'birth_date', 'gender', 'address', 'status'];
 
     $sheetRows = [$headers];
     foreach ($dataRows as $row) {
@@ -53,7 +53,7 @@ function userQueueImportCreateUploadFile(array $dataRows): UploadedFile
  */
 function userQueueImportXlsxContent(array $dataRows): string
 {
-    $headers = ['name', 'email', 'role', 'phone', 'birth_date', 'gender', 'address', 'status'];
+    $headers = ['name', 'email', 'role', 'kelas', 'phone', 'birth_date', 'gender', 'address', 'status'];
 
     $sheetRows = [$headers];
     foreach ($dataRows as $row) {
