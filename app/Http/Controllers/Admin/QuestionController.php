@@ -352,15 +352,46 @@ class QuestionController extends Controller
      */
     public function importFromBank(Request $request, Exam $exam)
     {
+        $this->authorize('update', $exam);
+
         $validated = $request->validate([
             'question_ids' => 'required|array',
-            'question_ids.*' => 'exists:question_bank,id',
+            'question_ids.*' => 'integer',
+        ], [
+            'question_ids.required' => 'Pilih minimal satu soal dari Bank Soal.',
+            'question_ids.*.integer' => 'ID soal tidak valid.',
         ]);
+
+        $requestedIds = array_values(array_unique($validated['question_ids']));
+
+        // Audit P1 #5 (IDOR): skema `question_bank` TIDAK punya `school_id`.
+        // Admin boleh meng-clone seluruh bank soal (akses global), tetapi ID
+        // tetap harus benar-benar ada. Guru/dosen dibatasi ke soal miliknya
+        // atau soal yang sudah dibagikan (is_shared = true).
+        $user = auth()->user();
+
+        $query = \App\Models\QuestionBank::whereIn('id', $requestedIds);
+
+        if (!$user->isAdmin()) {
+            $userId = $user->id;
+            $query->where(function ($q) use ($userId) {
+                $q->where('created_by', $userId)
+                    ->orWhere('is_shared', true);
+            });
+        }
+
+        $bankQuestions = $query->get();
+
+        if ($bankQuestions->count() !== count($requestedIds)) {
+            return response()->json([
+                'success' => false,
+                'imported' => 0,
+                'message' => 'Beberapa soal tidak dapat diimport karena tidak ditemukan atau bukan hak akses Anda.',
+            ], 403);
+        }
 
         $nextOrder = $exam->questions()->max('order') + 1;
         $imported = 0;
-
-        $bankQuestions = \App\Models\QuestionBank::whereIn('id', $validated['question_ids'])->get();
 
         foreach ($bankQuestions as $bankQuestion) {
             $bankQuestion->cloneToExam($exam->id, $nextOrder);

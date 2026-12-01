@@ -383,13 +383,37 @@ class QuestionController extends Controller
 
         $validated = $request->validate([
             'question_ids' => 'required|array',
-            'question_ids.*' => 'exists:question_bank,id',
+            'question_ids.*' => 'integer',
+        ], [
+            'question_ids.required' => 'Pilih minimal satu soal dari Bank Soal.',
+            'question_ids.*.integer' => 'ID soal tidak valid.',
         ]);
+
+        $requestedIds = array_values(array_unique($validated['question_ids']));
+
+        // Audit P1 #5 (IDOR): JANGAN hanya memakai exists:question_bank,id.
+        // Hanya soal milik sendiri ATAU soal guru lain yang sudah di-share
+        // (is_shared = true) yang boleh di-clone ke ujian.
+        $userId = auth()->id();
+
+        $bankQuestions = \App\Models\QuestionBank::whereIn('id', $requestedIds)
+            ->where(function ($query) use ($userId) {
+                $query->where('created_by', $userId)
+                    ->orWhere('is_shared', true);
+            })
+            ->get();
+
+        // Tolak eksplisit (bukan 500) bila ada soal yang tidak boleh diakses.
+        if ($bankQuestions->count() !== count($requestedIds)) {
+            return response()->json([
+                'success' => false,
+                'imported' => 0,
+                'message' => 'Beberapa soal tidak dapat diimport karena bukan milik Anda atau tidak dibagikan (is_shared).',
+            ], 403);
+        }
 
         $nextOrder = $exam->questions()->max('order') + 1;
         $imported = 0;
-
-        $bankQuestions = \App\Models\QuestionBank::whereIn('id', $validated['question_ids'])->get();
 
         foreach ($bankQuestions as $bankQuestion) {
             $bankQuestion->cloneToExam($exam->id, $nextOrder);

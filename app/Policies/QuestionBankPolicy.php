@@ -62,4 +62,16 @@ class QuestionBankPolicy
 
         return $questionBank->created_by === $user->id;
     }
+
+    /**
+     * Determine whether the user can import questions into the bank.
+     *
+     * Dipakai oleh Admin\QuestionBankController::import(),
+     * validateImport(), dan downloadTemplate(). Sebelumnya controller admin
+     * sama sekali tidak memanggil policy (audit P1 #4).
+     */
+    public function import(User $user): bool
+    {
+        return in_array($user->role, ['admin', 'guru', 'dosen']);
+    }
 }

@@ -689,3 +689,195 @@ test('correct_answer menunjuk opsi yang tidak ada ditolak', function () {
     expect($stats['errors'][0])->toContain('tidak cocok dengan opsi');
     expect(QuestionBank::count())->toBe(0);
 });
+
+/*
+|--------------------------------------------------------------------------
+| P1 #6: Validasi heading file import
+|--------------------------------------------------------------------------
+*/
+
+/**
+ * Bangun XLSX dengan headings KUSTOM (untuk menguji validasi header).
+ *
+ * @param  array<int, string>  $headings
+ * @param  array<int, array<string, mixed>>  $rows  baris assoc (kunci = heading persis)
+ */
+function questionBankImportCreateCustomHeadingsPath(array $headings, array $rows): string
+{
+    $sheetRows = [$headings];
+    foreach ($rows as $row) {
+        $sheetRows[] = array_map(fn ($column) => $row[$column] ?? null, $headings);
+    }
+
+    $spreadsheet = new Spreadsheet;
+    $spreadsheet->getActiveSheet()->fromArray($sheetRows, null, 'A1');
+
+    $path = tempnam(sys_get_temp_dir(), 'qb_import_custom_') . '.xlsx';
+    (new Xlsx($spreadsheet))->save($path);
+
+    return $path;
+}
+
+test('header salah (question bukan question_text) menghasilkan satu error header dan 0 baris diproses', function () {
+    $admin = questionBankImportAdmin();
+    Auth::login($admin);
+
+    $path = questionBankImportCreateCustomHeadingsPath(
+        ['type', 'difficulty', 'question', 'option_a', 'option_b', 'correct_answer'],
+        [[
+            'type' => 'mcq_single',
+            'difficulty' => 'easy',
+            'question' => 'Soal dengan header kolom yang salah',
+            'option_a' => 'Satu',
+            'option_b' => 'Dua',
+            'correct_answer' => 'A',
+        ]]
+    );
+
+    $import = new QuestionBankImport();
+    Excel::import($import, $path);
+
+    $stats = $import->getStats();
+
+    expect($stats['imported'])->toBe(0);
+    expect($stats['skipped'])->toBe(0);
+    expect($stats['errors'])->toHaveCount(1);
+    expect($stats['errors'][0])->toContain('Header file tidak sesuai template');
+    expect($stats['errors'][0])->toContain('question_text');
+    expect(QuestionBank::count())->toBe(0);
+});
+
+test('validasi header juga berjalan pada mode dry-run', function () {
+    $admin = questionBankImportAdmin();
+    Auth::login($admin);
+
+    $path = questionBankImportCreateCustomHeadingsPath(
+        ['type', 'question', 'option_a', 'option_b', 'correct_answer'],
+        [[
+            'type' => 'mcq_single',
+            'question' => 'Header salah saat dry-run',
+            'option_a' => 'A',
+            'option_b' => 'B',
+            'correct_answer' => 'A',
+        ]]
+    );
+
+    $before = QuestionBank::count();
+
+    $import = new QuestionBankImport();
+    $import->dryRun = true;
+    Excel::import($import, $path);
+
+    $stats = $import->getStats();
+
+    expect($stats['imported'])->toBe(0);
+    expect($stats['errors'][0])->toContain('Header file tidak sesuai template');
+    expect(QuestionBank::count())->toBe($before);
+});
+
+test('header dengan kapitalisasi dan spasi tetap dikenali', function () {
+    $admin = questionBankImportAdmin();
+    Auth::login($admin);
+
+    $path = questionBankImportCreateCustomHeadingsPath(
+        ['Type', 'Difficulty', 'Question Text', 'Option A', 'Option B', 'Correct Answer'],
+        [[
+            'Type' => 'mcq_single',
+            'Difficulty' => 'easy',
+            'Question Text' => 'Soal dengan header bervariasi',
+            'Option A' => 'Satu',
+            'Option B' => 'Dua',
+            'Correct Answer' => 'A',
+        ]]
+    );
+
+    $import = new QuestionBankImport();
+    Excel::import($import, $path);
+
+    $stats = $import->getStats();
+
+    expect($stats['imported'])->toBe(1);
+    expect($stats['skipped'])->toBe(0);
+    expect(QuestionBank::count())->toBe(1);
+    expect(QuestionBank::firstOrFail()->question_text)->toBe('Soal dengan header bervariasi');
+});
+
+/*
+|--------------------------------------------------------------------------
+| P1 #7: Template == header yang dibaca import
+|--------------------------------------------------------------------------
+*/
+
+test('template download memuat semua kolom yang dibaca import', function () {
+    $admin = questionBankImportAdmin();
+    $this->actingAs($admin);
+
+    $columns = QuestionBankTemplateExport::COLUMNS;
+
+    $requiredByImport = [
+        'type',
+        'difficulty',
+        'question_text',
+        'option_a',
+        'option_b',
+        'option_c',
+        'option_d',
+        'option_e',
+        'option_f',
+        'options_json',
+        'correct_answer',
+        'correct_answers',
+        'correct_answer_json',
+        'pair1_left',
+        'pair1_right',
+        'pair2_left',
+        'pair2_right',
+        'pair3_left',
+        'pair3_right',
+        'pairs_json',
+        'default_points',
+        'explanation',
+    ];
+
+    foreach ($requiredByImport as $column) {
+        expect($columns)->toContain($column);
+    }
+
+    // Header CSV yang diunduh == COLUMNS (sinkron XLSX/CSV/import).
+    $response = $this->get(route('admin.question-bank.download-template', ['format' => 'csv']));
+    $response->assertOk();
+
+    $firstLine = strtok($response->getContent(), "\n");
+    expect(str_getcsv(trim($firstLine)))->toBe($columns);
+});
+
+test('baris contoh template mencakup kolom option_f, options_json, correct_answer_json, pairs_json', function () {
+    $export = new QuestionBankTemplateExport();
+    $headings = $export->headings();
+    $rows = $export->array();
+
+    $valueFor = function (array $row, string $column) use ($headings) {
+        $index = array_search($column, $headings, true);
+
+        return $index === false ? null : $row[$index];
+    };
+
+    $filled = [
+        'option_f' => false,
+        'options_json' => false,
+        'correct_answer_json' => false,
+        'pairs_json' => false,
+    ];
+
+    foreach ($rows as $row) {
+        foreach (array_keys($filled) as $column) {
+            if ((string) $valueFor($row, $column) !== '') {
+                $filled[$column] = true;
+            }
+        }
+    }
+
+    foreach ($filled as $column => $isFilled) {
+        expect($isFilled)->toBeTrue("Kolom {$column} tidak punya contoh terisi di template.");
+    }
+});

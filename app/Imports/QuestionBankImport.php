@@ -24,6 +24,18 @@ class QuestionBankImport implements ToCollection, WithHeadingRow
     public const MAX_ROWS = 2000;
 
     /**
+     * Kolom heading yang WAJIB ada di file import.
+     *
+     * Header file yang salah (mis. kolom `question` bukan `question_text`)
+     * membuat semua baris gagal dengan pesan membingungkan. Dengan validasi
+     * heading, user hanya menerima SATU pesan jelas dan tidak ada baris
+     * yang diproses.
+     *
+     * @var array<int, string>
+     */
+    protected const REQUIRED_HEADINGS = ['question_text', 'type'];
+
+    /**
      * Huruf opsi jawaban yang didukung (A..F).
      *
      * @var array<int, string>
@@ -52,6 +64,16 @@ class QuestionBankImport implements ToCollection, WithHeadingRow
         // 0. Batas jumlah baris (dihitung sebelum memproses apa pun)
         // ---------------------------------------------------------------
         $rowCount = $rows->count();
+
+        // ---------------------------------------------------------------
+        // 0a. Validasi heading file (berjalan pada dry-run DAN import asli).
+        //     Jika header tidak sesuai template, tidak ada baris diproses.
+        // ---------------------------------------------------------------
+        if (!$this->validateHeadings($rows)) {
+            $this->total = $rowCount;
+
+            return;
+        }
 
         if ($rowCount > self::MAX_ROWS) {
             $this->total = $rowCount;
@@ -209,6 +231,55 @@ class QuestionBankImport implements ToCollection, WithHeadingRow
             'total' => $this->total,
             'dry_run' => $this->dryRun,
         ];
+    }
+
+    /**
+     * Validasi heading file import.
+     *
+     * WithHeadingRow sudah menormalkan heading (trim + lowercase + spasi → _),
+     * sehingga variasi "Question Text" / " question_text " tetap dikenali.
+     * Di sini kita hanya memeriksa keberadaan kolom wajib pada baris pertama
+     * hasil parsing. Jika tidak lengkap, satu pesan jelas ditambahkan dan
+     * tidak ada baris yang diproses (imported tetap 0).
+     *
+     * Metode ini aman untuk dry-run karena tidak menulis ke database.
+     */
+    protected function validateHeadings(Collection $rows): bool
+    {
+        if ($rows->isEmpty()) {
+            return true; // tidak ada baris data: biarkan alur normal (0 baris)
+        }
+
+        $headings = $this->normalizeHeadings(array_keys($rows->first()->toArray()));
+
+        $missing = array_values(array_diff(self::REQUIRED_HEADINGS, $headings));
+
+        if ($missing) {
+            $this->errors[] = sprintf(
+                'Header file tidak sesuai template. Kolom wajib yang tidak ditemukan: %s. Silakan unduh template terbaru.',
+                implode(', ', $missing)
+            );
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * Normalisasi nama heading: trim, lowercase, dan spasi/titik → underscore.
+     *
+     * @param  array<int, mixed>  $keys
+     * @return array<int, string>
+     */
+    protected function normalizeHeadings(array $keys): array
+    {
+        return array_map(function ($key) {
+            $key = trim((string) $key);
+            $key = preg_replace('/[\s\.]+/u', '_', $key);
+
+            return strtolower($key);
+        }, $keys);
     }
 
     /**

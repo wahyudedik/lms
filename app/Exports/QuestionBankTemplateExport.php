@@ -14,6 +14,10 @@ class QuestionBankTemplateExport implements FromArray, WithHeadings, ShouldAutoS
      * Definisi kolom template. Jumlah kolom ini dipakai sebagai "sumber kebenaran"
      * sehingga setiap baris contoh PASTI memiliki jumlah sel yang sama.
      *
+     * Kolom di sini harus SELARAS dengan yang dibaca QuestionBankImport
+     * (option_a..option_f, options_json, correct_answer, correct_answers,
+     * correct_answer_json, pair1_left..pair3_right, pairs_json, dst).
+     *
      * @var array<int, string>
      */
     public const COLUMNS = [
@@ -26,14 +30,18 @@ class QuestionBankTemplateExport implements FromArray, WithHeadings, ShouldAutoS
         'option_c',
         'option_d',
         'option_e',
+        'option_f',
+        'options_json',
         'correct_answer',
         'correct_answers',
+        'correct_answer_json',
         'pair1_left',
         'pair1_right',
         'pair2_left',
         'pair2_right',
         'pair3_left',
         'pair3_right',
+        'pairs_json',
         'default_points',
         'explanation',
         'tags',
@@ -370,6 +378,68 @@ class QuestionBankTemplateExport implements FromArray, WithHeadings, ShouldAutoS
                 'default_points' => '5',
                 'explanation' => 'Analyze economic, social, and cultural impacts.',
                 'tags' => 'globalization',
+                'is_active' => 'yes',
+                'is_verified' => 'no',
+            ],
+
+            // ---------------------------------------------------------------
+            // Contoh tambahan: variasi kolom "baru" yang juga dibaca import
+            // (option_f, options_json, correct_answer_json, pairs_json).
+            // Baris-baris ini membuktikan template == skema import.
+            // ---------------------------------------------------------------
+            [
+                'type' => 'mcq_single',
+                'difficulty' => 'medium',
+                'question_text' => 'Which of these is NOT a primary color?',
+                'category' => 'Art',
+                'option_a' => 'Red',
+                'option_b' => 'Blue',
+                'option_c' => 'Yellow',
+                'option_d' => 'Green',
+                'option_e' => 'Orange',
+                'option_f' => 'Purple',
+                'correct_answer' => 'F',
+                'default_points' => '1',
+                'explanation' => 'Purple is a secondary color; primary colors are red, blue, yellow.',
+                'tags' => 'art, colors',
+                'is_active' => 'yes',
+                'is_verified' => 'no',
+            ],
+            [
+                'type' => 'mcq_single',
+                'difficulty' => 'easy',
+                'question_text' => 'Ibu kota Indonesia? (contoh options_json)',
+                'category' => 'Geography',
+                'options_json' => '[{"id":"A","text":"Jakarta"},{"id":"B","text":"Bandung"},{"id":"C","text":"Surabaya"}]',
+                'correct_answer_json' => '["A"]',
+                'default_points' => '1',
+                'explanation' => 'Jakarta adalah ibu kota Indonesia.',
+                'tags' => 'capital, indonesia',
+                'is_active' => 'yes',
+                'is_verified' => 'no',
+            ],
+            [
+                'type' => 'mcq_multiple',
+                'difficulty' => 'medium',
+                'question_text' => 'Pilih bilangan prima (contoh options_json + correct_answer_json)',
+                'category' => 'Mathematics',
+                'options_json' => '[{"id":"A","text":"2"},{"id":"B","text":"4"},{"id":"C","text":"5"},{"id":"D","text":"9"}]',
+                'correct_answer_json' => '["A","C"]',
+                'default_points' => '2',
+                'explanation' => '2 dan 5 adalah bilangan prima.',
+                'tags' => 'math, prime',
+                'is_active' => 'yes',
+                'is_verified' => 'no',
+            ],
+            [
+                'type' => 'matching',
+                'difficulty' => 'easy',
+                'question_text' => 'Jodohkan negara dengan ibu kota (contoh pairs_json)',
+                'category' => 'Geography',
+                'pairs_json' => '[{"left":"Indonesia","right":"Jakarta"},{"left":"Japan","right":"Tokyo"},{"left":"France","right":"Paris"}]',
+                'default_points' => '1',
+                'explanation' => 'Matching via pairs_json.',
+                'tags' => 'matching, capital',
                 'is_active' => 'yes',
                 'is_verified' => 'no',
             ],

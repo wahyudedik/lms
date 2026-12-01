@@ -25,6 +25,8 @@ class QuestionBankController extends Controller
      */
     public function index(Request $request)
     {
+        $this->authorize('viewAny', QuestionBank::class);
+
         $query = QuestionBank::with(['category', 'creator']);
 
         // Search
@@ -81,6 +83,8 @@ class QuestionBankController extends Controller
      */
     public function create()
     {
+        $this->authorize('create', QuestionBank::class);
+
         $categories = QuestionBankCategory::active()->with('parent')->orderBy('name')->get();
         return view('admin.question-bank.create', compact('categories'));
     }
@@ -90,6 +94,8 @@ class QuestionBankController extends Controller
      */
     public function store(Request $request)
     {
+        $this->authorize('create', QuestionBank::class);
+
         $rules = [
             'category_id' => 'nullable|exists:question_bank_categories,id',
             'type' => 'required|in:mcq_single,mcq_multiple,matching,essay',
@@ -197,6 +203,8 @@ class QuestionBankController extends Controller
      */
     public function show(QuestionBank $questionBank)
     {
+        $this->authorize('view', $questionBank);
+
         $questionBank->load(['category', 'creator', 'examQuestions.exam']);
         return view('admin.question-bank.show', compact('questionBank'));
     }
@@ -206,6 +214,8 @@ class QuestionBankController extends Controller
      */
     public function edit(QuestionBank $questionBank)
     {
+        $this->authorize('update', $questionBank);
+
         $categories = QuestionBankCategory::active()->with('parent')->orderBy('name')->get();
         return view('admin.question-bank.edit', compact('questionBank', 'categories'));
     }
@@ -215,6 +225,8 @@ class QuestionBankController extends Controller
      */
     public function update(Request $request, QuestionBank $questionBank)
     {
+        $this->authorize('update', $questionBank);
+
         // Same validation as store
         $rules = [
             'category_id' => 'nullable|exists:question_bank_categories,id',
@@ -321,6 +333,8 @@ class QuestionBankController extends Controller
      */
     public function destroy(QuestionBank $questionBank)
     {
+        $this->authorize('delete', $questionBank);
+
         // Delete image if exists
         if ($questionBank->question_image) {
             Storage::disk('public')->delete($questionBank->question_image);
@@ -338,6 +352,8 @@ class QuestionBankController extends Controller
      */
     public function toggleVerification(QuestionBank $questionBank)
     {
+        $this->authorize('update', $questionBank);
+
         $questionBank->is_verified = !$questionBank->is_verified;
         $questionBank->save();
 
@@ -350,6 +366,9 @@ class QuestionBankController extends Controller
      */
     public function duplicate(QuestionBank $questionBank)
     {
+        $this->authorize('view', $questionBank);
+        $this->authorize('create', QuestionBank::class);
+
         $newQuestion = $questionBank->replicate();
         $newQuestion->question_text = $questionBank->question_text . ' (Copy)';
         $newQuestion->times_used = 0;
@@ -369,6 +388,8 @@ class QuestionBankController extends Controller
      */
     public function statistics()
     {
+        $this->authorize('viewAny', QuestionBank::class);
+
         $stats = [
             'total' => QuestionBank::count(),
             'active' => QuestionBank::where('is_active', true)->count(),
@@ -406,6 +427,8 @@ class QuestionBankController extends Controller
      */
     public function getForImport()
     {
+        $this->authorize('viewAny', QuestionBank::class);
+
         $questions = QuestionBank::with('category')
             ->where('is_active', true)
             ->orderBy('created_at', 'desc')
@@ -434,6 +457,8 @@ class QuestionBankController extends Controller
      */
     public function getRandom(Request $request)
     {
+        $this->authorize('viewAny', QuestionBank::class);
+
         $request->validate([
             'category_id' => 'nullable|exists:question_bank_categories,id',
             'easy' => 'required|integer|min:0',
@@ -484,6 +509,8 @@ class QuestionBankController extends Controller
      */
     public function export(Request $request)
     {
+        $this->authorize('viewAny', QuestionBank::class);
+
         $filters = $request->only(['category_id', 'type', 'difficulty', 'is_verified', 'is_active']);
         $format = $request->get('format', 'excel'); // excel, pdf, json
 
@@ -510,6 +537,8 @@ class QuestionBankController extends Controller
      */
     public function import(Request $request)
     {
+        $this->authorize('import', QuestionBank::class);
+
         $request->validate([
             'file' => 'required|mimes:xlsx,xls,csv|max:10240', // 10MB max
             'use_queue' => 'nullable|boolean',
@@ -572,6 +601,8 @@ class QuestionBankController extends Controller
      */
     public function downloadTemplate(Request $request)
     {
+        $this->authorize('import', QuestionBank::class);
+
         $format = strtolower($request->get('format', 'excel'));
         $export = new QuestionBankTemplateExport();
 
@@ -609,6 +640,8 @@ class QuestionBankController extends Controller
      */
     public function validateImport(Request $request)
     {
+        $this->authorize('import', QuestionBank::class);
+
         $request->validate([
             'file' => 'required|mimes:xlsx,xls,csv|max:10240',
         ]);
@@ -651,7 +684,9 @@ class QuestionBankController extends Controller
      */
     public function importHistory(Request $request)
     {
-        $imports = QuestionBankImportHistory::with('user')
+        $this->authorize('viewAny', QuestionBank::class);
+
+        $imports = $this->scopeImportHistoryForUser(QuestionBankImportHistory::with('user'))
             ->when($request->filled('status'), function ($query) use ($request) {
                 $query->where('status', $request->status);
             })
@@ -666,6 +701,8 @@ class QuestionBankController extends Controller
      */
     public function importHistoryShow(QuestionBankImportHistory $importHistory)
     {
+        $this->authorizeImportHistoryAccess($importHistory);
+
         $importHistory->load('user');
 
         return view('admin.question-bank.import-history-show', compact('importHistory'));
@@ -676,6 +713,9 @@ class QuestionBankController extends Controller
      */
     public function importHistoryDelete(QuestionBankImportHistory $importHistory)
     {
+        // IDOR fix: admin sekolah A tidak boleh menghapus riwayat milik sekolah B.
+        $this->authorizeImportHistoryAccess($importHistory);
+
         // Delete associated file if exists
         if ($importHistory->file_path && Storage::exists($importHistory->file_path)) {
             Storage::delete($importHistory->file_path);
@@ -687,10 +727,71 @@ class QuestionBankController extends Controller
     }
 
     /**
+     * Batasi query riwayat import sesuai kepemilikan.
+     *
+     * Skema `question_bank_imports` TIDAK punya kolom `school_id`; kepemilikan
+     * diturunkan dari `user_id` → `users.school_id` (lihat migrasi
+     * 2025_10_23_203952_create_question_bank_imports_table & schools).
+     * Admin global (school_id null) melihat semua riwayat.
+     */
+    private function scopeImportHistoryForUser($query)
+    {
+        $user = Auth::user();
+
+        // Admin global (tanpa sekolah) → akses penuh.
+        if ($user && $user->isAdmin() && $user->school_id === null) {
+            return $query;
+        }
+
+        return $query->where(function ($q) use ($user) {
+            $q->where('user_id', $user->id);
+
+            if ($user->school_id !== null) {
+                $q->orWhereHas('user', function ($qq) use ($user) {
+                    $qq->where('school_id', $user->school_id);
+                });
+            }
+        });
+    }
+
+    /**
+     * Pastikan user boleh melihat/menghapus record riwayat import tertentu.
+     */
+    private function authorizeImportHistoryAccess(QuestionBankImportHistory $importHistory): void
+    {
+        $user = Auth::user();
+
+        if (!$user) {
+            abort(403, 'Anda tidak memiliki akses ke riwayat import ini.');
+        }
+
+        // Admin global (tanpa sekolah) → akses penuh.
+        if ($user->isAdmin() && $user->school_id === null) {
+            return;
+        }
+
+        // Pemilik record.
+        if ($importHistory->user_id === $user->id) {
+            return;
+        }
+
+        // Admin sekolah yang sama dengan pemilik record.
+        $ownerSchoolId = $importHistory->user?->school_id;
+
+        if ($user->isAdmin() && $ownerSchoolId !== null && $ownerSchoolId === $user->school_id) {
+            return;
+        }
+
+        abort(403, 'Anda tidak memiliki akses ke riwayat import ini.');
+    }
+
+    /**
      * Export by specific category
      */
     public function exportByCategory(Request $request, QuestionBankCategory $category)
     {
+        $this->authorize('viewAny', QuestionBank::class);
+
         $format = $request->get('format', 'excel');
         $filters = ['category_id' => $category->id];
 
