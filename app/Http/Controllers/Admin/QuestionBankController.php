@@ -27,55 +27,134 @@ class QuestionBankController extends Controller
     {
         $this->authorize('viewAny', QuestionBank::class);
 
-        $query = QuestionBank::with(['category', 'creator']);
-
-        // Search
-        if ($request->filled('search')) {
-            $query->search($request->search);
-        }
-
-        // Filter by category
-        if ($request->filled('category_id')) {
-            $query->where('category_id', $request->category_id);
-        }
-
-        // Filter by type
-        if ($request->filled('type')) {
-            $query->where('type', $request->type);
-        }
-
-        // Filter by difficulty
-        if ($request->filled('difficulty')) {
-            $query->where('difficulty', $request->difficulty);
-        }
-
-        // Filter by status
-        if ($request->filled('status')) {
-            if ($request->status === 'active') {
-                $query->where('is_active', true);
-            } elseif ($request->status === 'inactive') {
-                $query->where('is_active', false);
-            }
-        }
-
-        // Filter by verification
-        if ($request->filled('verified')) {
-            $query->where('is_verified', $request->verified === 'yes');
-        }
-
-        // Sort
-        $sortBy = $request->get('sort_by', 'created_at');
-        $sortOrder = $request->get('sort_order', 'desc');
-        $query->orderBy($sortBy, $sortOrder);
-
-        $questions = $query->paginate(20)->withQueryString();
-        $categories = QuestionBankCategory::active()->orderBy('name')->get();
+        // Mode cards = grid kategori (default); mode list = daftar soal / drill-down.
+        $mode = ($request->filled('category_id') || $request->filled('search') || $request->input('view') === 'list')
+            ? 'list'
+            : 'cards';
 
         // Daftar nama kategori (semua status) untuk panduan di modal import,
         // agar user tahu kategori mana yang sudah ada dan akan dipakai ulang.
         $categoryNames = QuestionBankCategory::orderBy('name')->pluck('name');
 
-        return view('admin.question-bank.index', compact('questions', 'categories', 'categoryNames'));
+        $questions = null;
+        $activeCategory = null;
+        $typeBreakdown = [];
+        $verifiedCounts = [];
+        $uncategorizedCount = 0;
+        $totalQuestions = 0;
+        $sortBy = 'created_at';
+        $sortOrder = 'desc';
+        $categories = collect();
+
+        if ($mode === 'cards') {
+            // Grid kategori: hierarki FLAT → hanya kategori root yang jadi card,
+            // sub-kategori ditampilkan sebagai chip (eager load children, tanpa N+1).
+            $categories = QuestionBankCategory::query()
+                ->whereNull('parent_id')
+                ->withCount('questions')
+                ->with('children')
+                ->orderBy('order')
+                ->orderBy('name')
+                ->get();
+
+            // Breakdown per tipe dalam SATU query agregat (hindari N+1).
+            $typeRows = QuestionBank::query()
+                ->selectRaw('category_id, type, COUNT(*) as total')
+                ->groupBy('category_id', 'type')
+                ->get();
+
+            foreach ($typeRows as $row) {
+                $key = $row->category_id === null ? 'none' : $row->category_id;
+                $typeBreakdown[$key][$row->type] = (int) $row->total;
+            }
+
+            // Total & jumlah tanpa kategori diturunkan dari agregat yang sama (tanpa query tambahan).
+            $totalQuestions = (int) $typeRows->sum('total');
+            $uncategorizedCount = (int) array_sum($typeBreakdown['none'] ?? []);
+
+            // Count terverifikasi per kategori dalam satu query.
+            $verifiedRows = QuestionBank::query()
+                ->selectRaw('category_id, COUNT(*) as total')
+                ->where('is_verified', true)
+                ->groupBy('category_id')
+                ->get();
+
+            foreach ($verifiedRows as $row) {
+                $verifiedCounts[$row->category_id === null ? 'none' : $row->category_id] = (int) $row->total;
+            }
+
+        } else {
+            $query = QuestionBank::with(['category', 'creator']);
+
+            // Search
+            if ($request->filled('search')) {
+                $query->search($request->search);
+            }
+
+            // Filter by category (mendukung category_id=none untuk soal tanpa kategori)
+            if ($request->filled('category_id')) {
+                if ($request->input('category_id') === 'none') {
+                    $query->whereNull('category_id');
+                } else {
+                    $query->where('category_id', $request->input('category_id'));
+                }
+            }
+
+            // Filter by type
+            if ($request->filled('type')) {
+                $query->where('type', $request->type);
+            }
+
+            // Filter by difficulty
+            if ($request->filled('difficulty')) {
+                $query->where('difficulty', $request->difficulty);
+            }
+
+            // Filter by status
+            if ($request->filled('status')) {
+                if ($request->status === 'active') {
+                    $query->where('is_active', true);
+                } elseif ($request->status === 'inactive') {
+                    $query->where('is_active', false);
+                }
+            }
+
+            // Filter by verification
+            if ($request->filled('verified')) {
+                $query->where('is_verified', $request->verified === 'yes');
+            }
+
+            // Sort — whitelist ketat agar tidak ada injeksi kolom / error 500.
+            $allowedSort = ['created_at', 'updated_at', 'type', 'difficulty', 'points', 'default_points'];
+            $sortBy = in_array($request->get('sort_by'), $allowedSort, true)
+                ? $request->get('sort_by')
+                : 'created_at';
+            $sortOrder = strtolower((string) $request->get('sort_order', 'desc')) === 'asc' ? 'asc' : 'desc';
+            $query->orderBy($sortBy, $sortOrder);
+
+            $questions = $query->paginate(20)->withQueryString();
+
+            // Kategori untuk dropdown filter (semua status agar bisa dipilih lagi).
+            $categories = QuestionBankCategory::orderBy('order')->orderBy('name')->get();
+
+            if ($request->filled('category_id') && $request->input('category_id') !== 'none') {
+                $activeCategory = $categories->firstWhere('id', (int) $request->input('category_id'));
+            }
+        }
+
+        return view('admin.question-bank.index', compact(
+            'mode',
+            'questions',
+            'categories',
+            'categoryNames',
+            'typeBreakdown',
+            'verifiedCounts',
+            'uncategorizedCount',
+            'totalQuestions',
+            'activeCategory',
+            'sortBy',
+            'sortOrder'
+        ));
     }
 
     /**

@@ -19,29 +19,125 @@ class QuestionBankController extends Controller
      */
     public function index(Request $request)
     {
-        $query = QuestionBank::with(['category'])
-            ->where('created_by', auth()->id());
+        $ownerId = auth()->id();
 
-        if ($request->filled('search')) {
-            $query->search($request->search);
+        // Mode cards = grid kategori (default); mode list = daftar soal / drill-down.
+        $mode = ($request->filled('category_id') || $request->filled('search') || $request->input('view') === 'list')
+            ? 'list'
+            : 'cards';
+
+        $questions = null;
+        $activeCategory = null;
+        $typeBreakdown = [];
+        $verifiedCounts = [];
+        $sharedCounts = [];
+        $uncategorizedCount = 0;
+        $totalQuestions = 0;
+        $sortBy = 'created_at';
+        $sortOrder = 'desc';
+        $categories = collect();
+
+        if ($mode === 'cards') {
+            $categories = QuestionBankCategory::query()
+                ->whereNull('parent_id')
+                ->withCount(['questions' => fn ($q) => $q->where('created_by', $ownerId)])
+                ->with('children')
+                ->orderBy('order')
+                ->orderBy('name')
+                ->get();
+
+            // Breakdown per tipe dalam SATU query agregat (hanya soal milik guru).
+            $typeRows = QuestionBank::query()
+                ->where('created_by', $ownerId)
+                ->selectRaw('category_id, type, COUNT(*) as total')
+                ->groupBy('category_id', 'type')
+                ->get();
+
+            foreach ($typeRows as $row) {
+                $key = $row->category_id === null ? 'none' : $row->category_id;
+                $typeBreakdown[$key][$row->type] = (int) $row->total;
+            }
+
+            // Count terverifikasi per kategori (soal milik guru).
+            $verifiedRows = QuestionBank::query()
+                ->where('created_by', $ownerId)
+                ->where('is_verified', true)
+                ->selectRaw('category_id, COUNT(*) as total')
+                ->groupBy('category_id')
+                ->get();
+
+            foreach ($verifiedRows as $row) {
+                $verifiedCounts[$row->category_id === null ? 'none' : $row->category_id] = (int) $row->total;
+            }
+
+            // Count soal dibagikan per kategori (badge guru).
+            $sharedRows = QuestionBank::query()
+                ->where('created_by', $ownerId)
+                ->where('is_shared', true)
+                ->selectRaw('category_id, COUNT(*) as total')
+                ->groupBy('category_id')
+                ->get();
+
+            foreach ($sharedRows as $row) {
+                $sharedCounts[$row->category_id === null ? 'none' : $row->category_id] = (int) $row->total;
+            }
+
+            // Total & jumlah tanpa kategori diturunkan dari agregat yang sama (tanpa query tambahan).
+            $totalQuestions = (int) $typeRows->sum('total');
+            $uncategorizedCount = (int) array_sum($typeBreakdown['none'] ?? []);
+        } else {
+            $query = QuestionBank::with(['category'])
+                ->where('created_by', $ownerId);
+
+            if ($request->filled('search')) {
+                $query->search($request->search);
+            }
+
+            if ($request->filled('category_id')) {
+                if ($request->input('category_id') === 'none') {
+                    $query->whereNull('category_id');
+                } else {
+                    $query->where('category_id', $request->input('category_id'));
+                }
+            }
+
+            if ($request->filled('type')) {
+                $query->where('type', $request->type);
+            }
+
+            if ($request->filled('difficulty')) {
+                $query->where('difficulty', $request->difficulty);
+            }
+
+            // Sort — whitelist ketat agar tidak ada injeksi kolom / error 500.
+            $allowedSort = ['created_at', 'updated_at', 'type', 'difficulty', 'points', 'default_points'];
+            $sortBy = in_array($request->get('sort_by'), $allowedSort, true)
+                ? $request->get('sort_by')
+                : 'created_at';
+            $sortOrder = strtolower((string) $request->get('sort_order', 'desc')) === 'asc' ? 'asc' : 'desc';
+            $query->orderBy($sortBy, $sortOrder);
+
+            $questions = $query->paginate(20)->withQueryString();
+            $categories = QuestionBankCategory::orderBy('order')->orderBy('name')->get();
+
+            if ($request->filled('category_id') && $request->input('category_id') !== 'none') {
+                $activeCategory = $categories->firstWhere('id', (int) $request->input('category_id'));
+            }
         }
 
-        if ($request->filled('category_id')) {
-            $query->where('category_id', $request->category_id);
-        }
-
-        if ($request->filled('type')) {
-            $query->where('type', $request->type);
-        }
-
-        if ($request->filled('difficulty')) {
-            $query->where('difficulty', $request->difficulty);
-        }
-
-        $questions = $query->orderBy('created_at', 'desc')->paginate(20)->withQueryString();
-        $categories = QuestionBankCategory::active()->orderBy('name')->get();
-
-        return view('guru.question-bank.index', compact('questions', 'categories'));
+        return view('guru.question-bank.index', compact(
+            'mode',
+            'questions',
+            'categories',
+            'typeBreakdown',
+            'verifiedCounts',
+            'sharedCounts',
+            'uncategorizedCount',
+            'totalQuestions',
+            'activeCategory',
+            'sortBy',
+            'sortOrder'
+        ));
     }
 
     /**

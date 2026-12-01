@@ -1,10 +1,15 @@
 <x-app-layout>
     <x-slot name="header">
-        <div class="flex justify-between items-center">
-            <h2 class="font-semibold text-xl text-gray-800 leading-tight">
-                <i class="fas fa-database mr-2"></i>{{ __('Question Bank') }}
-            </h2>
-            <div class="flex gap-2">
+        <div class="flex flex-col md:flex-row md:justify-between md:items-center gap-3">
+            <div>
+                <h2 class="font-semibold text-xl text-gray-800 leading-tight">
+                    <i class="fas fa-database mr-2"></i>{{ __('Bank Soal') }}
+                </h2>
+                <p class="text-sm text-gray-600 mt-1">
+                    {{ __(':total soal dalam bank soal', ['total' => number_format($totalQuestions)]) }}
+                </p>
+            </div>
+            <div class="flex flex-wrap gap-2">
                 <a href="{{ route('admin.question-bank.statistics') }}"
                     class="inline-flex items-center gap-2 px-4 py-2.5 bg-purple-600 text-white font-semibold rounded-lg hover:bg-purple-700 transition-all duration-200 shadow-sm hover:shadow-md">
                     <i class="fas fa-chart-bar"></i>
@@ -38,6 +43,21 @@
                     <i class="fas fa-file-import"></i>
                     {{ __('Import') }}
                 </button>
+                <a href="{{ route('admin.question-bank.download-template') }}"
+                    class="inline-flex items-center gap-2 px-4 py-2.5 bg-white border border-gray-300 text-gray-700 font-semibold rounded-lg hover:bg-gray-50 hover:border-gray-400 transition-all duration-200 shadow-sm">
+                    <i class="fas fa-download"></i>
+                    {{ __('Template') }}
+                </a>
+                <a href="{{ route('admin.question-bank-categories.index') }}"
+                    class="inline-flex items-center gap-2 px-4 py-2.5 bg-white border border-gray-300 text-gray-700 font-semibold rounded-lg hover:bg-gray-50 hover:border-gray-400 transition-all duration-200 shadow-sm">
+                    <i class="fas fa-tags"></i>
+                    {{ __('Kelola Kategori') }}
+                </a>
+                <a href="{{ route('admin.question-bank.index', ['view' => 'list']) }}"
+                    class="inline-flex items-center gap-2 px-4 py-2.5 bg-white border border-gray-300 text-gray-700 font-semibold rounded-lg hover:bg-gray-50 hover:border-gray-400 transition-all duration-200 shadow-sm">
+                    <i class="fas fa-list"></i>
+                    {{ __('Semua Soal') }}
+                </a>
                 <a href="{{ route('admin.question-bank.import-history') }}"
                     class="inline-flex items-center gap-2 px-4 py-2.5 bg-white border border-gray-300 text-gray-700 font-semibold rounded-lg hover:bg-gray-50 hover:border-gray-400 transition-all duration-200 shadow-sm">
                     <i class="fas fa-history"></i>
@@ -46,7 +66,7 @@
                 <a href="{{ route('admin.question-bank.create') }}"
                     class="inline-flex items-center gap-2 px-4 py-2.5 bg-blue-600 text-white font-semibold rounded-lg hover:bg-blue-700 transition-all duration-200 shadow-sm hover:shadow-md">
                     <i class="fas fa-plus"></i>
-                    {{ __('Add Question') }}
+                    {{ __('Buat Soal') }}
                 </a>
             </div>
         </div>
@@ -55,218 +75,364 @@
     <div class="py-12">
         <div class="max-w-7xl mx-auto sm:px-6 lg:px-8">
 
-            <!-- Filters -->
-            <div class="bg-white overflow-hidden shadow-md rounded-lg mb-6">
-                <div class="p-6">
-                    <form method="GET" action="{{ route('admin.question-bank.index') }}" class="space-y-4">
-                        <div class="grid grid-cols-1 md:grid-cols-5 gap-4">
-                            <!-- Search -->
-                            <div class="md:col-span-2">
+            @if ($mode === 'cards')
+                {{-- ================= MODE CARDS: GRID KATEGORI ================= --}}
+                <div class="bg-white overflow-hidden shadow-md rounded-lg mb-6">
+                    <div class="p-4 sm:p-6">
+                        <form method="GET" action="{{ route('admin.question-bank.index') }}"
+                            class="flex flex-col sm:flex-row gap-2">
+                            <div class="flex-1">
                                 <input type="text" name="search" value="{{ request('search') }}"
-                                    placeholder="{{ __('Search questions...') }}"
+                                    placeholder="{{ __('Cari soal...') }}"
                                     class="w-full px-4 py-2.5 rounded-lg border border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500 focus:ring-opacity-50 transition-all duration-150">
                             </div>
-
-                            <!-- Category -->
-                            <div>
-                                <select name="category_id"
-                                    class="w-full px-4 py-2.5 rounded-lg border border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500 focus:ring-opacity-50 transition-all duration-150">
-                                    <option value="">{{ __('All Categories') }}</option>
-                                    @foreach ($categories as $category)
-                                        <option value="{{ $category->id }}"
-                                            {{ request('category_id') == $category->id ? 'selected' : '' }}>
-                                            {{ $category->full_path }}
-                                        </option>
-                                    @endforeach
-                                </select>
-                            </div>
-
-                            <!-- Type -->
-                            <div>
-                                <select name="type"
-                                    class="w-full px-4 py-2.5 rounded-lg border border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500 focus:ring-opacity-50 transition-all duration-150">
-                                    <option value="">{{ __('All Types') }}</option>
-                                    <option value="mcq_single" {{ request('type') == 'mcq_single' ? 'selected' : '' }}>
-                                        MCQ Single</option>
-                                    <option value="mcq_multiple"
-                                        {{ request('type') == 'mcq_multiple' ? 'selected' : '' }}>MCQ Multiple</option>
-                                    <option value="matching" {{ request('type') == 'matching' ? 'selected' : '' }}>
-                                        Matching</option>
-                                    <option value="essay" {{ request('type') == 'essay' ? 'selected' : '' }}>Essay
-                                    </option>
-                                </select>
-                            </div>
-
-                            <!-- Difficulty -->
-                            <div>
-                                <select name="difficulty"
-                                    class="w-full px-4 py-2.5 rounded-lg border border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500 focus:ring-opacity-50 transition-all duration-150">
-                                    <option value="">All Difficulties</option>
-                                    <option value="easy" {{ request('difficulty') == 'easy' ? 'selected' : '' }}>
-                                        {{ __('Easy') }}</option>
-                                    <option value="medium" {{ request('difficulty') == 'medium' ? 'selected' : '' }}>
-                                        {{ __('Medium') }}</option>
-                                    <option value="hard" {{ request('difficulty') == 'hard' ? 'selected' : '' }}>
-                                        {{ __('Hard') }}</option>
-                                </select>
-                            </div>
-                        </div>
-
-                        <div class="flex gap-2">
                             <button type="submit"
-                                class="inline-flex items-center gap-2 px-6 py-3 bg-indigo-600 text-white font-semibold rounded-lg hover:bg-indigo-700 transition-all duration-200 shadow-sm hover:shadow-md">
-                                <i class="fas fa-filter"></i>
-                                {{ __('Filter') }}
+                                class="inline-flex items-center justify-center gap-2 px-6 py-2.5 bg-indigo-600 text-white font-semibold rounded-lg hover:bg-indigo-700 transition-all duration-200 shadow-sm">
+                                <i class="fas fa-search"></i>
+                                {{ __('Cari') }}
                             </button>
-                            <a href="{{ route('admin.question-bank.index') }}"
-                                class="inline-flex items-center gap-2 px-6 py-3 bg-white border border-gray-300 text-gray-700 font-semibold rounded-lg hover:bg-gray-50 hover:border-gray-400 transition-all duration-200 shadow-sm">
-                                <i class="fas fa-times"></i>
-                                {{ __('Reset') }}
+                        </form>
+                    </div>
+                </div>
+
+                @if ($categories->isEmpty() && $uncategorizedCount === 0)
+                    {{-- Empty state: belum ada kategori & belum ada soal --}}
+                    <div class="bg-white overflow-hidden shadow-md rounded-lg">
+                        <div class="p-12 text-center">
+                            <div
+                                class="w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                                <i class="fas fa-layer-group text-gray-400 text-2xl"></i>
+                            </div>
+                            <h3 class="text-xl font-semibold text-gray-700 mb-2">{{ __('Belum ada kategori') }}</h3>
+                            <p class="text-gray-500 mb-6">
+                                {{ __('Buat kategori pertama untuk mulai mengelompokkan bank soal.') }}
+                            </p>
+                            <a href="{{ route('admin.question-bank-categories.create') }}"
+                                class="inline-flex items-center gap-2 px-5 py-2.5 bg-indigo-600 text-white font-semibold rounded-lg hover:bg-indigo-700 transition-all">
+                                <i class="fas fa-plus"></i>
+                                {{ __('Buat Kategori Pertama') }}
                             </a>
                         </div>
-                    </form>
+                    </div>
+                @else
+                    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                        @foreach ($categories as $category)
+                            <x-category-card :category="$category" :count="$category->questions_count" :breakdown="$typeBreakdown[$category->id] ?? []" :verified-count="$verifiedCounts[$category->id] ?? 0"
+                                :shared-count="null" :children="$category->children" :href="route('admin.question-bank.index', ['category_id' => $category->id])" :create-href="route('admin.question-bank.create', ['category_id' => $category->id])"
+                                :edit-href="route('admin.question-bank-categories.edit', $category)" :export-href="route('admin.question-bank.export', [
+                                    'category_id' => $category->id,
+                                    'format' => 'excel',
+                                ])" />
+                        @endforeach
+
+                        @if ($uncategorizedCount > 0)
+                            <x-category-card :count="$uncategorizedCount" :breakdown="$typeBreakdown['none'] ?? []" :verified-count="$verifiedCounts['none'] ?? 0" :shared-count="null"
+                                :children="[]" :href="route('admin.question-bank.index', ['category_id' => 'none'])" :create-href="route('admin.question-bank.create')" />
+                        @endif
+                    </div>
+                @endif
+            @else
+                {{-- ================= MODE LIST: DAFTAR SOAL ================= --}}
+                <!-- Breadcrumb -->
+                <nav class="mb-4 text-sm">
+                    <ol class="flex flex-wrap items-center gap-2 text-gray-500">
+                        <li>
+                            <a href="{{ route('admin.question-bank.index') }}"
+                                class="inline-flex items-center gap-1 text-indigo-600 hover:text-indigo-800 font-semibold">
+                                <i class="fas fa-arrow-left"></i>{{ __('Semua Kategori') }}
+                            </a>
+                        </li>
+                        <li class="text-gray-300">/</li>
+                        <li class="font-semibold text-gray-800">
+                            @if (request('category_id') === 'none')
+                                {{ __('Tanpa Kategori') }}
+                            @elseif ($activeCategory)
+                                {{ $activeCategory->name }}
+                            @elseif (request()->filled('search'))
+                                {{ __('Hasil pencarian: ":term"', ['term' => request('search')]) }}
+                            @else
+                                {{ __('Semua Soal') }}
+                            @endif
+                        </li>
+                        <li><span class="text-gray-400">({{ number_format($questions->total()) }} soal)</span></li>
+                    </ol>
+                </nav>
+
+                @if (request()->filled('category_id') || request()->filled('search'))
+                    <div class="flex flex-wrap items-center gap-2 mb-4">
+                        @if (request()->filled('category_id'))
+                            <span
+                                class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-sm font-semibold bg-indigo-100 text-indigo-800">
+                                <i class="fas fa-tag"></i>
+                                {{ request('category_id') === 'none' ? __('Tanpa Kategori') : $activeCategory->name ?? '-' }}
+                                <a href="{{ route('admin.question-bank.index', ['view' => 'list']) }}"
+                                    class="text-indigo-600 hover:text-indigo-900" title="{{ __('Hapus filter') }}">
+                                    <i class="fas fa-times"></i>
+                                </a>
+                            </span>
+                        @endif
+                        @if (request()->filled('search'))
+                            <span
+                                class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-sm font-semibold bg-gray-100 text-gray-700">
+                                <i class="fas fa-search"></i>
+                                "{{ request('search') }}"
+                                <a href="{{ route('admin.question-bank.index', ['view' => 'list']) }}"
+                                    class="text-gray-500 hover:text-gray-800" title="{{ __('Hapus pencarian') }}">
+                                    <i class="fas fa-times"></i>
+                                </a>
+                            </span>
+                        @endif
+                    </div>
+                @endif
+
+                <!-- Filters -->
+                <div class="bg-white overflow-hidden shadow-md rounded-lg mb-6">
+                    <div class="p-6">
+                        <form method="GET" action="{{ route('admin.question-bank.index') }}" class="space-y-4">
+                            <input type="hidden" name="view" value="list">
+                            @if (request()->filled('category_id'))
+                                <input type="hidden" name="category_id" value="{{ request('category_id') }}">
+                            @endif
+                            <div class="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-4">
+                                <!-- Search -->
+                                <div class="md:col-span-2">
+                                    <input type="text" name="search" value="{{ request('search') }}"
+                                        placeholder="{{ __('Search questions...') }}"
+                                        class="w-full px-4 py-2.5 rounded-lg border border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500 focus:ring-opacity-50 transition-all duration-150">
+                                </div>
+
+                                <!-- Category -->
+                                <div>
+                                    <select name="category_id"
+                                        class="w-full px-4 py-2.5 rounded-lg border border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500 focus:ring-opacity-50 transition-all duration-150">
+                                        <option value="">{{ __('All Categories') }}</option>
+                                        @foreach ($categories as $category)
+                                            <option value="{{ $category->id }}"
+                                                {{ request('category_id') == $category->id ? 'selected' : '' }}>
+                                                {{ $category->full_path }}
+                                            </option>
+                                        @endforeach
+                                    </select>
+                                </div>
+
+                                <!-- Type -->
+                                <div>
+                                    <select name="type"
+                                        class="w-full px-4 py-2.5 rounded-lg border border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500 focus:ring-opacity-50 transition-all duration-150">
+                                        <option value="">{{ __('All Types') }}</option>
+                                        <option value="mcq_single"
+                                            {{ request('type') == 'mcq_single' ? 'selected' : '' }}>
+                                            MCQ Single</option>
+                                        <option value="mcq_multiple"
+                                            {{ request('type') == 'mcq_multiple' ? 'selected' : '' }}>MCQ Multiple
+                                        </option>
+                                        <option value="matching"
+                                            {{ request('type') == 'matching' ? 'selected' : '' }}>
+                                            Matching</option>
+                                        <option value="essay" {{ request('type') == 'essay' ? 'selected' : '' }}>
+                                            Essay
+                                        </option>
+                                    </select>
+                                </div>
+
+                                <!-- Difficulty -->
+                                <div>
+                                    <select name="difficulty"
+                                        class="w-full px-4 py-2.5 rounded-lg border border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500 focus:ring-opacity-50 transition-all duration-150">
+                                        <option value="">All Difficulties</option>
+                                        <option value="easy"
+                                            {{ request('difficulty') == 'easy' ? 'selected' : '' }}>
+                                            {{ __('Easy') }}</option>
+                                        <option value="medium"
+                                            {{ request('difficulty') == 'medium' ? 'selected' : '' }}>
+                                            {{ __('Medium') }}</option>
+                                        <option value="hard"
+                                            {{ request('difficulty') == 'hard' ? 'selected' : '' }}>
+                                            {{ __('Hard') }}</option>
+                                    </select>
+                                </div>
+
+                                <!-- Status -->
+                                <div>
+                                    <select name="status"
+                                        class="w-full px-4 py-2.5 rounded-lg border border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500 focus:ring-opacity-50 transition-all duration-150">
+                                        <option value="">Semua Status</option>
+                                        <option value="active" {{ request('status') === 'active' ? 'selected' : '' }}>
+                                            {{ __('Active') }}</option>
+                                        <option value="inactive"
+                                            {{ request('status') === 'inactive' ? 'selected' : '' }}>
+                                            {{ __('Inactive') }}</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div class="flex flex-wrap gap-2">
+                                <!-- Verified -->
+                                <select name="verified"
+                                    class="px-4 py-3 rounded-lg border border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500 focus:ring-opacity-50 transition-all duration-150">
+                                    <option value="">Semua Verifikasi</option>
+                                    <option value="yes" {{ request('verified') === 'yes' ? 'selected' : '' }}>
+                                        {{ __('Terverifikasi') }}</option>
+                                    <option value="no" {{ request('verified') === 'no' ? 'selected' : '' }}>
+                                        {{ __('Belum Terverifikasi') }}</option>
+                                </select>
+                                <button type="submit"
+                                    class="inline-flex items-center gap-2 px-6 py-3 bg-indigo-600 text-white font-semibold rounded-lg hover:bg-indigo-700 transition-all duration-200 shadow-sm hover:shadow-md">
+                                    <i class="fas fa-filter"></i>
+                                    {{ __('Filter') }}
+                                </button>
+                                <a href="{{ route('admin.question-bank.index', ['view' => 'list']) }}"
+                                    class="inline-flex items-center gap-2 px-6 py-3 bg-white border border-gray-300 text-gray-700 font-semibold rounded-lg hover:bg-gray-50 hover:border-gray-400 transition-all duration-200 shadow-sm">
+                                    <i class="fas fa-times"></i>
+                                    {{ __('Reset') }}
+                                </a>
+                            </div>
+                        </form>
+                    </div>
                 </div>
-            </div>
 
-            <!-- Questions List -->
-            <div class="bg-white overflow-hidden shadow-md rounded-lg">
-                <div class="p-6">
-                    @if ($questions->count() > 0)
-                        <div class="space-y-4">
-                            @foreach ($questions as $question)
-                                <div
-                                    class="border border-gray-200 rounded-lg p-4 hover:shadow-md transition-all duration-200 {{ !$question->is_active ? 'bg-gray-50 opacity-75' : '' }}">
-                                    <div class="flex justify-between items-start">
-                                        <div class="flex-1">
-                                            <!-- Question Text -->
-                                            <div class="flex items-start gap-3">
-                                                @if ($question->question_image)
-                                                    <img src="{{ Storage::url($question->question_image) }}"
-                                                        alt="Question" class="w-16 h-16 object-cover rounded-lg">
-                                                @endif
-                                                <div class="flex-1">
-                                                    <h3 class="font-semibold text-lg text-gray-900 mb-2">
-                                                        {!! Str::limit(strip_tags($question->question_text), 100) !!}
-                                                    </h3>
+                <!-- Questions List -->
+                <div class="bg-white overflow-hidden shadow-md rounded-lg">
+                    <div class="p-6">
+                        @if ($questions->count() > 0)
+                            <div class="space-y-4">
+                                @foreach ($questions as $question)
+                                    <div
+                                        class="border border-gray-200 rounded-lg p-4 hover:shadow-md transition-all duration-200 {{ !$question->is_active ? 'bg-gray-50 opacity-75' : '' }}">
+                                        <div class="flex justify-between items-start">
+                                            <div class="flex-1">
+                                                <!-- Question Text -->
+                                                <div class="flex items-start gap-3">
+                                                    @if ($question->question_image)
+                                                        <img src="{{ Storage::url($question->question_image) }}"
+                                                            alt="Question" class="w-16 h-16 object-cover rounded-lg">
+                                                    @endif
+                                                    <div class="flex-1">
+                                                        <h3 class="font-semibold text-lg text-gray-900 mb-2">
+                                                            {!! Str::limit(strip_tags($question->question_text), 100) !!}
+                                                        </h3>
 
-                                                    <!-- Badges -->
-                                                    <div class="flex flex-wrap gap-2 mb-3">
-                                                        {!! $question->type_badge !!}
-                                                        {!! $question->difficulty_badge !!}
-                                                        {!! $question->verification_badge !!}
+                                                        <!-- Badges -->
+                                                        <div class="flex flex-wrap gap-2 mb-3">
+                                                            {!! $question->type_badge !!}
+                                                            {!! $question->difficulty_badge !!}
+                                                            {!! $question->verification_badge !!}
 
-                                                        @if ($question->category)
-                                                            <span
-                                                                class="px-2 py-1 text-xs font-semibold rounded bg-gray-100 text-gray-800">
-                                                                {!! $question->category->color_badge !!}
-                                                                {{ $question->category->name }}
-                                                            </span>
-                                                        @endif
+                                                            @if ($question->category)
+                                                                <span
+                                                                    class="px-2 py-1 text-xs font-semibold rounded bg-gray-100 text-gray-800">
+                                                                    {!! $question->category->color_badge !!}
+                                                                    {{ $question->category->name }}
+                                                                </span>
+                                                            @endif
 
-                                                        @if (!$question->is_active)
-                                                            <span
-                                                                class="px-2 py-1 text-xs font-semibold rounded bg-red-100 text-red-800">
-                                                                <i class="fas fa-eye-slash mr-1"></i>Inactive
-                                                            </span>
-                                                        @endif
-                                                    </div>
+                                                            @if (!$question->is_active)
+                                                                <span
+                                                                    class="px-2 py-1 text-xs font-semibold rounded bg-red-100 text-red-800">
+                                                                    <i class="fas fa-eye-slash mr-1"></i>Inactive
+                                                                </span>
+                                                            @endif
+                                                        </div>
 
-                                                    <!-- Stats -->
-                                                    <div class="flex flex-wrap gap-4 text-sm text-gray-600">
-                                                        <span>
-                                                            <i class="fas fa-star text-yellow-500 mr-1"></i>
-                                                            <strong>{{ $question->default_points }}</strong>
-                                                            {{ __('points') }}
-                                                        </span>
-                                                        <span>
-                                                            <i class="fas fa-recycle text-blue-500 mr-1"></i>
-                                                            {{ __('Used :count times', ['count' => $question->times_used]) }}
-                                                        </span>
-                                                        @if ($question->average_score !== null)
+                                                        <!-- Stats -->
+                                                        <div class="flex flex-wrap gap-4 text-sm text-gray-600">
                                                             <span>
-                                                                <i class="fas fa-chart-line text-green-500 mr-1"></i>
-                                                                Avg Score:
-                                                                <strong>{{ number_format($question->average_score, 1) }}%</strong>
+                                                                <i class="fas fa-star text-yellow-500 mr-1"></i>
+                                                                <strong>{{ $question->default_points }}</strong>
+                                                                {{ __('points') }}
                                                             </span>
-                                                        @endif
-                                                        @if ($question->tags)
                                                             <span>
-                                                                <i class="fas fa-tags text-purple-500 mr-1"></i>
-                                                                {{ implode(', ', $question->tags) }}
+                                                                <i class="fas fa-recycle text-blue-500 mr-1"></i>
+                                                                {{ __('Used :count times', ['count' => $question->times_used]) }}
                                                             </span>
-                                                        @endif
+                                                            @if ($question->average_score !== null)
+                                                                <span>
+                                                                    <i
+                                                                        class="fas fa-chart-line text-green-500 mr-1"></i>
+                                                                    Avg Score:
+                                                                    <strong>{{ number_format($question->average_score, 1) }}%</strong>
+                                                                </span>
+                                                            @endif
+                                                            @if ($question->tags)
+                                                                <span>
+                                                                    <i class="fas fa-tags text-purple-500 mr-1"></i>
+                                                                    {{ implode(', ', $question->tags) }}
+                                                                </span>
+                                                            @endif
+                                                        </div>
                                                     </div>
                                                 </div>
                                             </div>
-                                        </div>
 
-                                        <!-- Actions -->
-                                        <div class="flex flex-col gap-2 ml-4">
-                                            <a href="{{ route('admin.question-bank.show', $question) }}"
-                                                class="text-blue-600 hover:text-blue-800" title="View">
-                                                <i class="fas fa-eye"></i>
-                                            </a>
-                                            <a href="{{ route('admin.question-bank.edit', $question) }}"
-                                                class="text-yellow-600 hover:text-yellow-800" title="Edit">
-                                                <i class="fas fa-edit"></i>
-                                            </a>
-                                            <form
-                                                action="{{ route('admin.question-bank.toggle-verification', $question) }}"
-                                                method="POST" class="inline">
-                                                @csrf
-                                                <button type="submit" class="text-green-600 hover:text-green-800"
-                                                    title="{{ $question->is_verified ? 'Unverify' : 'Verify' }}">
-                                                    <i
-                                                        class="fas fa-{{ $question->is_verified ? 'check-circle' : 'clock' }}"></i>
-                                                </button>
-                                            </form>
-                                            <form action="{{ route('admin.question-bank.duplicate', $question) }}"
-                                                method="POST" class="inline">
-                                                @csrf
-                                                <button type="submit" class="text-purple-600 hover:text-purple-800"
-                                                    title="Duplicate">
-                                                    <i class="fas fa-copy"></i>
-                                                </button>
-                                            </form>
-                                            <form action="{{ route('admin.question-bank.destroy', $question) }}"
-                                                method="POST" class="inline" onsubmit="return confirmDelete()">
-                                                @csrf
-                                                @method('DELETE')
-                                                <button type="submit" class="text-red-600 hover:text-red-800"
-                                                    title="Delete">
-                                                    <i class="fas fa-trash"></i>
-                                                </button>
-                                            </form>
+                                            <!-- Actions -->
+                                            <div class="flex flex-col gap-2 ml-4">
+                                                <a href="{{ route('admin.question-bank.show', $question) }}"
+                                                    class="text-blue-600 hover:text-blue-800" title="View">
+                                                    <i class="fas fa-eye"></i>
+                                                </a>
+                                                <a href="{{ route('admin.question-bank.edit', $question) }}"
+                                                    class="text-yellow-600 hover:text-yellow-800" title="Edit">
+                                                    <i class="fas fa-edit"></i>
+                                                </a>
+                                                <form
+                                                    action="{{ route('admin.question-bank.toggle-verification', $question) }}"
+                                                    method="POST" class="inline">
+                                                    @csrf
+                                                    <button type="submit" class="text-green-600 hover:text-green-800"
+                                                        title="{{ $question->is_verified ? 'Unverify' : 'Verify' }}">
+                                                        <i
+                                                            class="fas fa-{{ $question->is_verified ? 'check-circle' : 'clock' }}"></i>
+                                                    </button>
+                                                </form>
+                                                <form action="{{ route('admin.question-bank.duplicate', $question) }}"
+                                                    method="POST" class="inline">
+                                                    @csrf
+                                                    <button type="submit"
+                                                        class="text-purple-600 hover:text-purple-800"
+                                                        title="Duplicate">
+                                                        <i class="fas fa-copy"></i>
+                                                    </button>
+                                                </form>
+                                                <form action="{{ route('admin.question-bank.destroy', $question) }}"
+                                                    method="POST" class="inline" onsubmit="return confirmDelete()">
+                                                    @csrf
+                                                    @method('DELETE')
+                                                    <button type="submit" class="text-red-600 hover:text-red-800"
+                                                        title="Delete">
+                                                        <i class="fas fa-trash"></i>
+                                                    </button>
+                                                </form>
+                                            </div>
                                         </div>
                                     </div>
-                                </div>
-                            @endforeach
-                        </div>
+                                @endforeach
+                            </div>
 
-                        <!-- Pagination -->
-                        <div class="mt-6">
-                            {{ $questions->links() }}
-                        </div>
-                    @else
-                        <!-- Empty State -->
-                        <div class="text-center py-12">
-                            <i class="fas fa-database text-6xl text-gray-300 mb-4"></i>
-                            <h3 class="text-xl font-semibold text-gray-700 mb-2">No Questions in Bank</h3>
-                            <p class="text-gray-500 mb-6">
-                                @if (request()->hasAny(['search', 'category_id', 'type', 'difficulty']))
-                                    No questions match your filters. Try adjusting your search.
-                                @else
-                                    Start building your question bank by adding your first question!
-                                @endif
-                            </p>
-                            <a href="{{ route('admin.question-bank.create') }}"
-                                class="inline-block bg-blue-500 hover:bg-blue-700 text-white font-bold py-3 px-6 rounded-lg">
-                                <i class="fas fa-plus mr-2"></i>Add Your First Question
-                            </a>
-                        </div>
-                    @endif
+                            <!-- Pagination -->
+                            <div class="mt-6">
+                                {{ $questions->links() }}
+                            </div>
+                        @else
+                            <!-- Empty State -->
+                            <div class="text-center py-12">
+                                <i class="fas fa-database text-6xl text-gray-300 mb-4"></i>
+                                <h3 class="text-xl font-semibold text-gray-700 mb-2">No Questions in Bank</h3>
+                                <p class="text-gray-500 mb-6">
+                                    @if (request()->hasAny(['search', 'category_id', 'type', 'difficulty']))
+                                        No questions match your filters. Try adjusting your search.
+                                    @else
+                                        Start building your question bank by adding your first question!
+                                    @endif
+                                </p>
+                                <a href="{{ route('admin.question-bank.create') }}"
+                                    class="inline-block bg-blue-500 hover:bg-blue-700 text-white font-bold py-3 px-6 rounded-lg">
+                                    <i class="fas fa-plus mr-2"></i>Add Your First Question
+                                </a>
+                            </div>
+                        @endif
+                    </div>
                 </div>
-            </div>
+            @endif
         </div>
     </div>
 
@@ -565,14 +731,14 @@
                                         Data BELUM disimpan — klik "Import Questions" untuk menyimpan.
                                     </p>
                                     ${validation.errors.length > 0 ? `
-                                                                                <div class="mt-3">
-                                                                                    <p class="text-xs font-semibold text-red-700 mb-1">Errors:</p>
-                                                                                    <ul class="text-xs text-red-600 list-disc list-inside max-h-32 overflow-y-auto">
-                                                                                        ${validation.errors.slice(0, 5).map(err => `<li>${err}</li>`).join('')}
-                                                                                        ${validation.errors.length > 5 ? `<li>... dan ${validation.errors.length - 5} lainnya</li>` : ''}
-                                                                                    </ul>
-                                                                                </div>
-                                                                            ` : ''}
+                                                                                        <div class="mt-3">
+                                                                                            <p class="text-xs font-semibold text-red-700 mb-1">Errors:</p>
+                                                                                            <ul class="text-xs text-red-600 list-disc list-inside max-h-32 overflow-y-auto">
+                                                                                                ${validation.errors.slice(0, 5).map(err => `<li>${err}</li>`).join('')}
+                                                                                                ${validation.errors.length > 5 ? `<li>... dan ${validation.errors.length - 5} lainnya</li>` : ''}
+                                                                                            </ul>
+                                                                                        </div>
+                                                                                    ` : ''}
                                 </div>
                             `;
                         } else {
