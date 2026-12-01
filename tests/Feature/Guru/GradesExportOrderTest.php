@@ -47,6 +47,31 @@ function makeExportAttempt(Exam $exam, User $student, float $score = 80): ExamAt
     ]);
 }
 
+/**
+ * Assert bahwa berkas export hasil controller memuat nama peserta dalam urutan
+ * abjad. Callback menerima objek export yang BENAR-BENAR dipakai controller,
+ * sehingga pengurutan yang diuji adalah milik `gradeExportAttempts()`.
+ *
+ * @param  string[]  $expectedOrder
+ */
+function assertExportOrderedAlphabetically(string $filename, array $expectedOrder): void
+{
+    Excel::assertDownloaded($filename, function ($export) use ($expectedOrder) {
+        if (!$export instanceof GradesExport) {
+            return false;
+        }
+
+        $names = $export->collection()
+            ->map(fn ($attempt) => $attempt->is_guest
+                ? ($attempt->guest_name ?? '')
+                : (optional($attempt->user)->name ?? ''))
+            ->values()
+            ->all();
+
+        return $names === $expectedOrder;
+    });
+}
+
 test('export excel mengunduh berkas dengan nama yang benar', function () {
     Excel::fake();
 
@@ -60,7 +85,6 @@ test('export excel mengunduh berkas dengan nama yang benar', function () {
         ->get(route('guru.reports.export-grades-excel', $exam))
         ->assertOk();
 
-    // ExcelFake::assertDownloaded() mewajibkan nama berkas persis (bukan closure).
     $expectedFilename = sprintf(
         'nilai_%s_%s.xlsx',
         \Illuminate\Support\Str::slug($exam->title),
@@ -73,38 +97,27 @@ test('export excel mengunduh berkas dengan nama yang benar', function () {
 });
 
 test('export excel mengurutkan siswa sesuai abjad', function () {
+    Excel::fake();
+    $this->travelTo(now());
+
     [$guru, $exam] = makeExportExam();
 
     makeExportAttempt($exam, User::factory()->create(['name' => 'Citra Dewi', 'role' => 'siswa']), 70);
     makeExportAttempt($exam, User::factory()->create(['name' => 'Andi Saputra', 'role' => 'siswa']), 90);
     makeExportAttempt($exam, User::factory()->create(['name' => 'Budi Hartono', 'role' => 'siswa']), 80);
 
-    // Jalankan route agar filter default (all) dan logika penggabungan dipakai.
     $this->actingAs($guru)->get(route('guru.reports.export-grades-excel', $exam))->assertOk();
 
-    // Verifikasi urutan pada data mentah export (kolom kedua = Nama Siswa).
-    $attempts = $exam->attempts()
-        ->with(['user.schoolClass', 'exam'])
-        ->where('status', '!=', 'in_progress')
-        ->filterResults(['exam_id' => $exam->id, 'filter' => 'all'])
-        ->orderByStudentName()
-        ->get();
+    $filename = sprintf('nilai_%s_%s.xlsx', \Illuminate\Support\Str::slug($exam->title), now()->format('Ymd_His'));
 
-    $raw = Excel::raw(new GradesExport($attempts, $exam->course, $exam), \Maatwebsite\Excel\Excel::CSV);
-    $content = is_string($raw) ? $raw : $raw->getContent();
-
-    $andiPos = strpos($content, 'Andi Saputra');
-    $budiPos = strpos($content, 'Budi Hartono');
-    $citraPos = strpos($content, 'Citra Dewi');
-
-    expect($andiPos)->not->toBeFalse();
-    expect($budiPos)->not->toBeFalse();
-    expect($citraPos)->not->toBeFalse();
-    expect($andiPos < $budiPos)->toBeTrue();
-    expect($budiPos < $citraPos)->toBeTrue();
+    // Menguji objek export yang dipakai controller — bukan query yang dibangun ulang.
+    assertExportOrderedAlphabetically($filename, ['Andi Saputra', 'Budi Hartono', 'Citra Dewi']);
 });
 
 test('export excel menyertakan siswa belum mengerjakan secara urut abjad', function () {
+    Excel::fake();
+    $this->travelTo(now());
+
     [$guru, $exam] = makeExportExam();
 
     makeExportAttempt($exam, User::factory()->create(['name' => 'Citra Dewi', 'role' => 'siswa']), 70);
@@ -119,34 +132,18 @@ test('export excel menyertakan siswa belum mengerjakan secara urut abjad', funct
 
     $this->actingAs($guru)->get(route('guru.reports.export-grades-excel', $exam))->assertOk();
 
-    $attempts = $exam->attempts()
-        ->with(['user.schoolClass', 'exam'])
-        ->where('status', '!=', 'in_progress')
-        ->filterResults(['exam_id' => $exam->id, 'filter' => 'all'])
-        ->orderByStudentName()
-        ->get();
+    $filename = sprintf('nilai_%s_%s.xlsx', \Illuminate\Support\Str::slug($exam->title), now()->format('Ymd_His'));
 
-    foreach ($exam->course->enrollments()->with('user')->get() as $enrollment) {
-        if (!$attempts->contains(fn ($a) => $a->user_id === $enrollment->user_id)) {
-            $placeholder = new ExamAttempt(['status' => 'unattempted']);
-            $placeholder->setRelation('user', $enrollment->user);
-            $placeholder->setRelation('exam', $exam);
-            $attempts->push($placeholder);
-        }
-    }
+    assertExportOrderedAlphabetically($filename, ['Andi Pengumpul', 'Citra Dewi']);
+});
 
-    $sorted = $attempts->sortBy(
-        fn ($a) => \Illuminate\Support\Str::lower(optional($a->user)->name ?? ''),
-        SORT_NATURAL | SORT_FLAG_CASE
-    )->values();
+test('nilai nol tetap tampil sebagai 0.00 pada export', function () {
+    [$guru, $exam] = makeExportExam();
 
-    $raw = Excel::raw(new GradesExport($sorted, $exam->course, $exam), \Maatwebsite\Excel\Excel::CSV);
-    $content = is_string($raw) ? $raw : $raw->getContent();
+    $attempt = makeExportAttempt($exam, User::factory()->create(['name' => 'Nol Nilai', 'role' => 'siswa']), 0);
 
-    $andiPos = strpos($content, 'Andi Pengumpul');
-    $citraPos = strpos($content, 'Citra Dewi');
+    $row = (new GradesExport(collect([$attempt]), $exam->course, $exam))->map($attempt);
 
-    expect($andiPos)->not->toBeFalse();
-    expect($citraPos)->not->toBeFalse();
-    expect($andiPos < $citraPos)->toBeTrue();
+    // Kolom ke-8 = Nilai (%)
+    expect($row[7])->toBe('0.00');
 });

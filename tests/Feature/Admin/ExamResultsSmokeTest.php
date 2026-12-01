@@ -44,11 +44,14 @@ test('halaman hasil ujian admin dapat diakses dan menampilkan header kolom filte
     $response->assertOk();
     $response->assertSee('Andi Saputra');
     $response->assertSee('resultsFilter', false);
-    // Header kolom tetap tersedia sebagai target ikon filter.
-    $response->assertSee(__('Siswa'));
-    $response->assertSee(__('Dikumpulkan'));
-    $response->assertSee(__('Score'));
-    $response->assertSee(__('Status'));
+    // Header kolom konsisten dengan view guru (target ikon filter per kolom).
+    $response->assertSee('Peserta', false);
+    $response->assertSee('Nilai', false);
+    $response->assertSee('Waktu Submit', false);
+    $response->assertSee('Durasi', false);
+    $response->assertSee('Status', false);
+    // Kolom khas admin tetap dipertahankan.
+    $response->assertSee('Pelanggaran', false);
 });
 
 test('halaman hasil ujian admin terurut abjad nama siswa', function () {

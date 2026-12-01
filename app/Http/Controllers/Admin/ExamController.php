@@ -344,6 +344,9 @@ class ExamController extends Controller
      */
     public function results(Request $request, Exam $exam)
     {
+        // Check authorization using policy (admin may view all exams)
+        $this->authorize('view', $exam);
+
         $exam->load('questions');
 
         $filters = $this->validateResultsFilters($request);

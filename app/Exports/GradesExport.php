@@ -15,6 +15,12 @@ class GradesExport implements FromCollection, WithHeadings, WithMapping, WithSty
     protected $course;
     protected $exam;
 
+    /**
+     * Row counter for the "No" column. Kept as an instance property (instead of a
+     * static) so that every export starts again from 1.
+     */
+    private int $no = 0;
+
     public function __construct($attempts, $course, $exam = null)
     {
         $this->attempts = $attempts;
@@ -24,6 +30,8 @@ class GradesExport implements FromCollection, WithHeadings, WithMapping, WithSty
 
     public function collection()
     {
+        $this->no = 0;
+
         return $this->attempts;
     }
 
@@ -31,7 +39,7 @@ class GradesExport implements FromCollection, WithHeadings, WithMapping, WithSty
     {
         return [
             'No',
-            'Nama Siswa',
+            'Nama ' . (auth()->user()?->getStudentLabel() ?? 'Siswa'),
             'Email',
             'Kelas',
             'Ujian',
@@ -47,8 +55,7 @@ class GradesExport implements FromCollection, WithHeadings, WithMapping, WithSty
 
     public function map($attempt): array
     {
-        static $no = 0;
-        $no++;
+        $this->no++;
 
         $studentName = $attempt->is_guest
             ? ($attempt->guest_name ?? 'Tamu')
@@ -63,14 +70,14 @@ class GradesExport implements FromCollection, WithHeadings, WithMapping, WithSty
             : optional(optional($attempt->user)->schoolClass)->name ?? '-';
 
         return [
-            $no,
+            $this->no,
             $studentName ?? 'Tidak diketahui',
             $studentEmail ?? '-',
             $className,
             optional($attempt->exam)->title,
             $attempt->submitted_at ? $attempt->submitted_at->format('d/m/Y H:i') : '-',
             $attempt->time_spent ? round($attempt->time_spent / 60, 2) : '-',
-            $attempt->score ? number_format($attempt->score, 2) : '-',
+            $attempt->score !== null ? number_format($attempt->score, 2) : '-',
             $attempt->total_points_earned ? number_format($attempt->total_points_earned, 2) : '-',
             $attempt->total_points_possible ? number_format($attempt->total_points_possible, 2) : '-',
             $attempt->status === 'graded' ? 'Selesai' : ($attempt->status === 'unattempted' ? 'Belum Mengerjakan' : 'Belum Dinilai'),

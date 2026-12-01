@@ -11,7 +11,7 @@
             <div>
                 <p class="text-sm text-gray-500 uppercase tracking-wide font-semibold">Laporan Ujian</p>
                 <h2 class="font-semibold text-2xl text-gray-800 leading-tight flex items-center gap-2">
-                    <i class="fas fa-chart-line text-blue-600"></i>
+                    <i class="fas fa-chart-line text-indigo-600"></i>
                     {{ $exam->title }}
                 </h2>
                 <p class="text-gray-600 text-sm mt-1">Kursus: {{ $exam->course->title }}</p>
@@ -19,7 +19,7 @@
             <div class="flex flex-wrap items-center gap-3">
                 <form action="" method="GET" id="exportForm" class="flex items-center gap-2">
                     <select name="class_id" id="export_class_id"
-                        class="rounded-lg border-gray-300 text-sm focus:border-purple-500 focus:ring-purple-500 py-2 pl-3 pr-8">
+                        class="rounded-lg border-gray-300 text-sm focus:border-indigo-500 focus:ring-indigo-500 py-2 pl-3 pr-8">
                         <option value="">Semua Kelas</option>
                         @foreach ($classes as $class)
                             <option value="{{ $class->id }}"
@@ -39,7 +39,7 @@
                         Export PDF
                     </button>
                 </form>
-                <a href="{{ route(auth()->user()->getRolePrefix() . '.exams.index') }}"
+                <a href="{{ route(auth()->user()->getRolePrefix() . '.exams.show', $exam) }}"
                     class="inline-flex items-center gap-2 px-4 py-2.5 bg-white border border-gray-300 text-gray-700 font-semibold rounded-lg hover:bg-gray-50 hover:border-gray-400 transition-all duration-200 shadow-sm whitespace-nowrap">
                     <i class="fas fa-arrow-left"></i>
                     Kembali
@@ -52,6 +52,7 @@
                     // dengan pilihan pada form export (jika ada).
                     const params = new URLSearchParams(window.location.search);
                     params.delete('page');
+                    params.delete('tab');
 
                     const classId = document.getElementById('export_class_id')?.value ?? '';
                     if (classId) {
@@ -77,7 +78,7 @@
             <div class="bg-white overflow-hidden shadow-md rounded-lg">
                 <div class="p-6">
                     <h3 class="text-lg font-bold text-gray-900 mb-4">
-                        <i class="fas fa-chart-bar text-blue-600 mr-2"></i>Statistik Ujian
+                        <i class="fas fa-chart-bar text-indigo-600 mr-2"></i>Statistik Ujian
                     </h3>
 
                     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -124,14 +125,14 @@
                         </div>
 
                         <!-- Pass Rate -->
-                        <div class="bg-white rounded-lg p-4 shadow-md border-l-4 border-purple-600">
+                        <div class="bg-white rounded-lg p-4 shadow-md border-l-4 border-teal-600">
                             <div class="flex items-center">
-                                <div class="p-3 bg-purple-100 rounded-lg mr-3">
-                                    <i class="fas fa-trophy text-purple-600 text-2xl"></i>
+                                <div class="p-3 bg-teal-100 rounded-lg mr-3">
+                                    <i class="fas fa-percentage text-teal-600 text-2xl"></i>
                                 </div>
                                 <div>
-                                    <div class="text-purple-600 text-xs font-semibold mb-1">Tingkat Kelulusan</div>
-                                    <div class="text-2xl font-bold text-purple-900">
+                                    <div class="text-teal-600 text-xs font-semibold mb-1">Tingkat Kelulusan</div>
+                                    <div class="text-2xl font-bold text-teal-900">
                                         {{ number_format($statistics['pass_rate'], 1) }}%</div>
                                 </div>
                             </div>
@@ -165,20 +166,20 @@
                         class="mb-6 border-b border-gray-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                         <nav class="-mb-px flex space-x-6" aria-label="Tabs">
                             <a href="{{ request()->fullUrlWithQuery(['tab' => 'attempts', 'page' => null]) }}"
-                                class="flex items-center gap-2 pb-4 px-1 border-b-2 text-sm font-semibold transition-all duration-200 {{ $activeTab === 'attempts' ? 'border-purple-600 text-purple-600' : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300' }}">
+                                class="flex items-center gap-2 pb-4 px-1 border-b-2 text-sm font-semibold transition-all duration-200 {{ $activeTab === 'attempts' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300' }}">
                                 <i class="fas fa-list-ol"></i>
                                 {{ __('Sudah Mengerjakan') }}
                                 <span
-                                    class="inline-flex items-center justify-center px-2 py-0.5 ml-1 text-xs font-bold leading-none rounded-full {{ $activeTab === 'attempts' ? 'bg-purple-100 text-purple-800' : 'bg-gray-100 text-gray-600' }}">
+                                    class="inline-flex items-center justify-center px-2 py-0.5 ml-1 text-xs font-bold leading-none rounded-full {{ $activeTab === 'attempts' ? 'bg-indigo-100 text-indigo-800' : 'bg-gray-100 text-gray-600' }}">
                                     {{ $statistics['total_attempts'] }}
                                 </span>
                             </a>
                             <a href="{{ request()->fullUrlWithQuery(['tab' => 'unattempted', 'page' => null]) }}"
-                                class="flex items-center gap-2 pb-4 px-1 border-b-2 text-sm font-semibold transition-all duration-200 {{ $activeTab === 'unattempted' ? 'border-purple-600 text-purple-600' : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300' }}">
+                                class="flex items-center gap-2 pb-4 px-1 border-b-2 text-sm font-semibold transition-all duration-200 {{ $activeTab === 'unattempted' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300' }}">
                                 <i class="fas fa-user-slash"></i>
                                 {{ __('Belum Mengerjakan') }}
                                 <span
-                                    class="inline-flex items-center justify-center px-2 py-0.5 ml-1 text-xs font-bold leading-none rounded-full {{ $activeTab === 'unattempted' ? 'bg-purple-100 text-purple-800' : 'bg-gray-100 text-gray-600' }}">
+                                    class="inline-flex items-center justify-center px-2 py-0.5 ml-1 text-xs font-bold leading-none rounded-full {{ $activeTab === 'unattempted' ? 'bg-indigo-100 text-indigo-800' : 'bg-gray-100 text-gray-600' }}">
                                     {{ $unattemptedCount }}
                                 </span>
                             </a>
@@ -191,7 +192,7 @@
                                 <div class="flex items-center gap-2">
                                     <label for="class_id" class="text-sm font-semibold text-gray-700">Kelas:</label>
                                     <select name="class_id" id="class_id" onchange="this.form.submit()"
-                                        class="rounded-lg border-gray-300 text-sm focus:border-purple-500 focus:ring-purple-500 py-1.5 pl-3 pr-8">
+                                        class="rounded-lg border-gray-300 text-sm focus:border-indigo-500 focus:ring-indigo-500 py-1.5 pl-3 pr-8">
                                         <option value="">Semua Kelas</option>
                                         @foreach ($classes as $class)
                                             <option value="{{ $class->id }}"
@@ -209,17 +210,18 @@
                         <div>
                             <h3 class="text-lg font-bold text-gray-900">
                                 @if ($activeTab === 'unattempted')
-                                    <i class="fas fa-user-slash text-purple-600 mr-2"></i>Daftar Siswa Belum Mengerjakan
+                                    <i class="fas fa-user-slash text-indigo-600 mr-2"></i>Daftar Siswa Belum Mengerjakan
                                     Ujian
                                 @else
-                                    <i class="fas fa-list text-purple-600 mr-2"></i>Daftar Percobaan Ujian
+                                    <i class="fas fa-list text-indigo-600 mr-2"></i>Daftar Percobaan Ujian
                                 @endif
                             </h3>
                             <p class="text-sm text-gray-500 mt-1">
                                 @if ($activeTab === 'unattempted')
-                                    Menampilkan {{ $unattemptedUsers->total() }} siswa (urut abjad)
+                                    Menampilkan {{ $unattemptedUsers->total() }} siswa (diurutkan sesuai abjad)
                                 @else
-                                    Menampilkan {{ $attempts->total() }} percobaan (status selesai, urut abjad)
+                                    Menampilkan {{ $attempts->total() }} percobaan (status selesai, diurutkan sesuai
+                                    abjad)
                                 @endif
                             </p>
                         </div>
@@ -311,7 +313,7 @@
                                     <label for="results_class_id"
                                         class="text-sm font-semibold text-gray-700">Kelas:</label>
                                     <select name="class_id" id="results_class_id" onchange="this.form.submit()"
-                                        class="rounded-lg border-gray-300 text-sm focus:border-purple-500 focus:ring-purple-500 py-1.5 pl-3 pr-8">
+                                        class="rounded-lg border-gray-300 text-sm focus:border-indigo-500 focus:ring-indigo-500 py-1.5 pl-3 pr-8">
                                         <option value="">Semua Kelas</option>
                                         @foreach ($classes as $class)
                                             <option value="{{ $class->id }}"
@@ -326,7 +328,7 @@
                                     <label for="results_filter"
                                         class="text-sm font-semibold text-gray-700">Filter:</label>
                                     <select name="filter" id="results_filter" onchange="this.form.submit()"
-                                        class="rounded-lg border-gray-300 text-sm focus:border-purple-500 focus:ring-purple-500 py-1.5 pl-3 pr-8">
+                                        class="rounded-lg border-gray-300 text-sm focus:border-indigo-500 focus:ring-indigo-500 py-1.5 pl-3 pr-8">
                                         <option value="all" {{ request('filter') !== 'best' ? 'selected' : '' }}>
                                             Semua Percobaan</option>
                                         <option value="best" {{ request('filter') === 'best' ? 'selected' : '' }}>
@@ -336,7 +338,7 @@
 
                                 @if ($hasNameFilter || $hasScoreFilter || $hasResultFilter || $hasDateFilter)
                                     <a href="{{ request()->url() . '?tab=' . $activeTab }}"
-                                        class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-purple-700 bg-purple-50 border border-purple-200 rounded-lg hover:bg-purple-100 transition">
+                                        class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-lg hover:bg-indigo-100 transition">
                                         <i class="fas fa-eraser"></i>
                                         Hapus semua filter kolom
                                     </a>
@@ -354,14 +356,14 @@
                                                     <span class="relative inline-flex">
                                                         <button type="button"
                                                             @click="filterOpen = filterOpen === 'name' ? null : 'name'"
-                                                            class="inline-flex items-center justify-center rounded-full p-1 transition hover:bg-purple-100 focus:outline-none focus:ring-2 focus:ring-purple-400"
+                                                            class="inline-flex items-center justify-center rounded-full p-1 transition hover:bg-indigo-100 focus:outline-none focus:ring-2 focus:ring-indigo-400"
                                                             aria-label="Filter nama peserta"
                                                             title="Filter nama peserta">
                                                             <i
-                                                                class="fas fa-filter text-[10px] {{ $hasNameFilter ? 'text-purple-600' : 'text-gray-400' }}"></i>
+                                                                class="fas fa-filter text-[10px] {{ $hasNameFilter ? 'text-indigo-600' : 'text-gray-400' }}"></i>
                                                         </button>
                                                         <span x-show="{{ $hasNameFilter ? 'true' : 'false' }}"
-                                                            class="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-purple-600"></span>
+                                                            class="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-indigo-600"></span>
                                                     </span>
                                                 </div>
                                                 <div x-show="filterOpen === 'name'" x-cloak x-transition
@@ -371,10 +373,10 @@
                                                         siswa / tamu</label>
                                                     <input type="text" name="name" id="filter_name"
                                                         value="{{ request('name') }}" placeholder="Cari nama..."
-                                                        class="w-full rounded-lg border-gray-300 text-sm focus:border-purple-500 focus:ring-purple-500">
+                                                        class="w-full rounded-lg border-gray-300 text-sm focus:border-indigo-500 focus:ring-indigo-500">
                                                     <div class="mt-3 flex items-center gap-2">
                                                         <button type="submit"
-                                                            class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-purple-600 rounded-lg hover:bg-purple-700 transition">
+                                                            class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition">
                                                             <i class="fas fa-check"></i> Terapkan
                                                         </button>
                                                         <a href="{{ request()->url() . '?tab=' . $activeTab }}"
@@ -391,13 +393,13 @@
                                                     <span class="relative inline-flex">
                                                         <button type="button"
                                                             @click="filterOpen = filterOpen === 'score' ? null : 'score'"
-                                                            class="inline-flex items-center justify-center rounded-full p-1 transition hover:bg-purple-100 focus:outline-none focus:ring-2 focus:ring-purple-400"
+                                                            class="inline-flex items-center justify-center rounded-full p-1 transition hover:bg-indigo-100 focus:outline-none focus:ring-2 focus:ring-indigo-400"
                                                             aria-label="Filter nilai" title="Filter rentang nilai">
                                                             <i
-                                                                class="fas fa-filter text-[10px] {{ $hasScoreFilter ? 'text-purple-600' : 'text-gray-400' }}"></i>
+                                                                class="fas fa-filter text-[10px] {{ $hasScoreFilter ? 'text-indigo-600' : 'text-gray-400' }}"></i>
                                                         </button>
                                                         <span x-show="{{ $hasScoreFilter ? 'true' : 'false' }}"
-                                                            class="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-purple-600"></span>
+                                                            class="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-indigo-600"></span>
                                                     </span>
                                                 </div>
                                                 <div x-show="filterOpen === 'score'" x-cloak x-transition
@@ -410,7 +412,7 @@
                                                                 id="filter_min_score" min="0" max="100"
                                                                 step="0.01" value="{{ request('min_score') }}"
                                                                 placeholder="0"
-                                                                class="w-full rounded-lg border-gray-300 text-sm focus:border-purple-500 focus:ring-purple-500">
+                                                                class="w-full rounded-lg border-gray-300 text-sm focus:border-indigo-500 focus:ring-indigo-500">
                                                         </div>
                                                         <div>
                                                             <label for="filter_max_score"
@@ -419,12 +421,12 @@
                                                                 id="filter_max_score" min="0" max="100"
                                                                 step="0.01" value="{{ request('max_score') }}"
                                                                 placeholder="100"
-                                                                class="w-full rounded-lg border-gray-300 text-sm focus:border-purple-500 focus:ring-purple-500">
+                                                                class="w-full rounded-lg border-gray-300 text-sm focus:border-indigo-500 focus:ring-indigo-500">
                                                         </div>
                                                     </div>
                                                     <div class="mt-3 flex items-center gap-2">
                                                         <button type="submit"
-                                                            class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-purple-600 rounded-lg hover:bg-purple-700 transition">
+                                                            class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition">
                                                             <i class="fas fa-check"></i> Terapkan
                                                         </button>
                                                         <a href="{{ request()->url() . '?tab=' . $activeTab }}"
@@ -445,14 +447,14 @@
                                                     <span class="relative inline-flex">
                                                         <button type="button"
                                                             @click="filterOpen = filterOpen === 'result' ? null : 'result'"
-                                                            class="inline-flex items-center justify-center rounded-full p-1 transition hover:bg-purple-100 focus:outline-none focus:ring-2 focus:ring-purple-400"
+                                                            class="inline-flex items-center justify-center rounded-full p-1 transition hover:bg-indigo-100 focus:outline-none focus:ring-2 focus:ring-indigo-400"
                                                             aria-label="Filter status"
                                                             title="Filter status kelulusan">
                                                             <i
-                                                                class="fas fa-filter text-[10px] {{ $hasResultFilter ? 'text-purple-600' : 'text-gray-400' }}"></i>
+                                                                class="fas fa-filter text-[10px] {{ $hasResultFilter ? 'text-indigo-600' : 'text-gray-400' }}"></i>
                                                         </button>
                                                         <span x-show="{{ $hasResultFilter ? 'true' : 'false' }}"
-                                                            class="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-purple-600"></span>
+                                                            class="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-indigo-600"></span>
                                                     </span>
                                                 </div>
                                                 <div x-show="filterOpen === 'result'" x-cloak x-transition
@@ -460,7 +462,7 @@
                                                     <label for="filter_result"
                                                         class="block text-xs font-semibold text-gray-700 mb-1">Status</label>
                                                     <select name="result" id="filter_result"
-                                                        class="w-full rounded-lg border-gray-300 text-sm focus:border-purple-500 focus:ring-purple-500">
+                                                        class="w-full rounded-lg border-gray-300 text-sm focus:border-indigo-500 focus:ring-indigo-500">
                                                         <option value="">Semua</option>
                                                         <option value="passed"
                                                             {{ request('result') === 'passed' ? 'selected' : '' }}>
@@ -474,7 +476,7 @@
                                                     </select>
                                                     <div class="mt-3 flex items-center gap-2">
                                                         <button type="submit"
-                                                            class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-purple-600 rounded-lg hover:bg-purple-700 transition">
+                                                            class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition">
                                                             <i class="fas fa-check"></i> Terapkan
                                                         </button>
                                                         <a href="{{ request()->url() . '?tab=' . $activeTab }}"
@@ -491,14 +493,14 @@
                                                     <span class="relative inline-flex">
                                                         <button type="button"
                                                             @click="filterOpen = filterOpen === 'date' ? null : 'date'"
-                                                            class="inline-flex items-center justify-center rounded-full p-1 transition hover:bg-purple-100 focus:outline-none focus:ring-2 focus:ring-purple-400"
+                                                            class="inline-flex items-center justify-center rounded-full p-1 transition hover:bg-indigo-100 focus:outline-none focus:ring-2 focus:ring-indigo-400"
                                                             aria-label="Filter tanggal submit"
                                                             title="Filter rentang tanggal submit">
                                                             <i
-                                                                class="fas fa-filter text-[10px] {{ $hasDateFilter ? 'text-purple-600' : 'text-gray-400' }}"></i>
+                                                                class="fas fa-filter text-[10px] {{ $hasDateFilter ? 'text-indigo-600' : 'text-gray-400' }}"></i>
                                                         </button>
                                                         <span x-show="{{ $hasDateFilter ? 'true' : 'false' }}"
-                                                            class="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-purple-600"></span>
+                                                            class="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-indigo-600"></span>
                                                     </span>
                                                 </div>
                                                 <div x-show="filterOpen === 'date'" x-cloak x-transition
@@ -509,19 +511,19 @@
                                                                 class="block text-xs font-semibold text-gray-700 mb-1">Dari</label>
                                                             <input type="date" name="from" id="filter_from"
                                                                 value="{{ request('from') }}"
-                                                                class="w-full rounded-lg border-gray-300 text-sm focus:border-purple-500 focus:ring-purple-500">
+                                                                class="w-full rounded-lg border-gray-300 text-sm focus:border-indigo-500 focus:ring-indigo-500">
                                                         </div>
                                                         <div>
                                                             <label for="filter_to"
                                                                 class="block text-xs font-semibold text-gray-700 mb-1">Sampai</label>
                                                             <input type="date" name="to" id="filter_to"
                                                                 value="{{ request('to') }}"
-                                                                class="w-full rounded-lg border-gray-300 text-sm focus:border-purple-500 focus:ring-purple-500">
+                                                                class="w-full rounded-lg border-gray-300 text-sm focus:border-indigo-500 focus:ring-indigo-500">
                                                         </div>
                                                     </div>
                                                     <div class="mt-3 flex items-center gap-2">
                                                         <button type="submit"
-                                                            class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-purple-600 rounded-lg hover:bg-purple-700 transition">
+                                                            class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition">
                                                             <i class="fas fa-check"></i> Terapkan
                                                         </button>
                                                         <a href="{{ request()->url() . '?tab=' . $activeTab }}"
@@ -535,25 +537,50 @@
                                                 class="px-6 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
                                                 Durasi
                                             </th>
-                                            <th scope="col" class="px-6 py-3"></th>
+                                            <th scope="col"
+                                                class="px-6 py-3 text-right text-xs font-semibold text-gray-700 uppercase tracking-wider">
+                                                Aksi
+                                            </th>
                                         </tr>
                                     </thead>
                                     <tbody class="bg-white divide-y divide-gray-200">
                                         @forelse ($attempts as $attempt)
                                             <tr class="hover:bg-gray-50 transition-colors">
                                                 <td class="px-6 py-4">
-                                                    <div class="text-sm font-semibold text-gray-900">
-                                                        {{ $attempt->is_guest ? $attempt->guest_name : $attempt->user->name ?? 'Tidak diketahui' }}
-                                                    </div>
-                                                    <div class="text-sm text-gray-500">
-                                                        {{ $attempt->is_guest ? $attempt->guest_email : $attempt->user->email ?? '-' }}
-                                                    </div>
-                                                    @if (!$attempt->is_guest && $attempt->user && $attempt->user->schoolClass)
-                                                        <div class="text-xs text-purple-600 font-semibold mt-0.5">
-                                                            <i
-                                                                class="fas fa-school mr-1"></i>{{ $attempt->user->schoolClass->name }}
+                                                    @php
+                                                        $attemptUser = $attempt->user;
+                                                        $isGuest = $attempt->is_guest;
+                                                        $displayName = $isGuest
+                                                            ? $attempt->guest_name ?? 'Tamu'
+                                                            : $attemptUser->name ?? 'Tidak diketahui';
+                                                        $displayEmail = $isGuest
+                                                            ? $attempt->guest_email ?? '-'
+                                                            : $attemptUser->email ?? '-';
+                                                        $avatarUrl =
+                                                            $attemptUser?->profile_photo_url ??
+                                                            asset('images/avatars/default-avatar.png');
+                                                    @endphp
+                                                    <div class="flex items-center">
+                                                        <div class="flex-shrink-0 h-10 w-10">
+                                                            <img class="h-10 w-10 rounded-full object-cover"
+                                                                src="{{ $avatarUrl }}" alt="{{ $displayName }}">
                                                         </div>
-                                                    @endif
+                                                        <div class="ml-4">
+                                                            <div class="text-sm font-semibold text-gray-900">
+                                                                {{ $displayName }}
+                                                            </div>
+                                                            <div class="text-sm text-gray-500">
+                                                                {{ $displayEmail }}
+                                                            </div>
+                                                            @if (!$isGuest && $attemptUser?->schoolClass)
+                                                                <div
+                                                                    class="text-xs text-indigo-600 font-semibold mt-0.5">
+                                                                    <i
+                                                                        class="fas fa-school mr-1"></i>{{ $attemptUser->schoolClass->name }}
+                                                                </div>
+                                                            @endif
+                                                        </div>
+                                                    </div>
                                                 </td>
                                                 <td class="px-6 py-4 text-sm text-gray-900">
                                                     @if (!is_null($attempt->score))
@@ -571,33 +598,20 @@
                                                         <span class="text-gray-400">-</span>
                                                     @endif
                                                 </td>
-                                                <td class="px-6 py-4">
-                                                    @if ($attempt->status === 'graded')
-                                                        <span
-                                                            class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold {{ $attempt->passed ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800' }}">
-                                                            <i
-                                                                class="fas fa-{{ $attempt->passed ? 'check' : 'times' }} mr-1"></i>
-                                                            {{ $attempt->passed ? 'Lulus' : 'Tidak Lulus' }}
-                                                        </span>
-                                                    @else
-                                                        <span
-                                                            class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-yellow-100 text-yellow-800">
-                                                            <i class="fas fa-clock mr-1"></i>
-                                                            {{ ucfirst(str_replace('_', ' ', $attempt->status)) }}
-                                                        </span>
-                                                    @endif
+                                                <td class="px-6 py-4 whitespace-nowrap">
+                                                    {!! $attempt->status_badge !!}
                                                 </td>
-                                                <td class="px-6 py-4 text-sm text-gray-500">
+                                                <td class="px-6 py-4 text-sm text-gray-500 whitespace-nowrap">
                                                     {{ $attempt->submitted_at ? $attempt->submitted_at->format('d M Y H:i') : '-' }}
                                                 </td>
-                                                <td class="px-6 py-4 text-sm text-gray-500">
+                                                <td class="px-6 py-4 text-sm text-gray-500 whitespace-nowrap">
                                                     @if ($attempt->time_spent)
                                                         {{ gmdate('H:i:s', $attempt->time_spent) }}
                                                     @else
                                                         -
                                                     @endif
                                                 </td>
-                                                <td class="px-6 py-4 text-right text-sm font-medium">
+                                                <td class="px-6 py-4 text-right text-sm font-medium whitespace-nowrap">
                                                     @if ($exam->questions->where('type', 'essay')->count() > 0)
                                                         <a href="{{ route(auth()->user()->getRolePrefix() . '.exams.show', $exam) }}"
                                                             class="text-indigo-600 hover:text-indigo-800 font-semibold">
