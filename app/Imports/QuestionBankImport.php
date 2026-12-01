@@ -6,12 +6,30 @@ use App\Models\QuestionBank;
 use App\Models\QuestionBankCategory;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Maatwebsite\Excel\Concerns\ToCollection;
 use Maatwebsite\Excel\Concerns\WithHeadingRow;
+use Mews\Purifier\Facades\Purifier;
 
 class QuestionBankImport implements ToCollection, WithHeadingRow
 {
+    /**
+     * Batas maksimal jumlah baris per file import.
+     *
+     * Tujuan: mencegah satu request web memproses file sangat besar
+     * (mis. 50.000 baris) yang berisiko timeout / kehabisan memori.
+     * Jika melebihi batas, file TIDAK diproses dan user diminta memecah file.
+     */
+    public const MAX_ROWS = 2000;
+
+    /**
+     * Huruf opsi jawaban yang didukung (A..F).
+     *
+     * @var array<int, string>
+     */
+    protected const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
+
     /**
      * Ketika TRUE, semua validasi tetap dijalankan dan statistik dihitung,
      * tetapi TIDAK ADA data yang ditulis ke database (mode pre-check / dry-run).
@@ -30,105 +48,150 @@ class QuestionBankImport implements ToCollection, WithHeadingRow
      */
     public function collection(Collection $rows)
     {
-        foreach ($rows as $index => $row) {
-            $rowNumber = $index + 2; // +2 because of header row and 0-index
-            $rowData = array_map(function ($v) {
-                if (is_string($v)) {
-                    return trim($v);
-                }
-                return $v;
-            }, $row->toArray());
+        // ---------------------------------------------------------------
+        // 0. Batas jumlah baris (dihitung sebelum memproses apa pun)
+        // ---------------------------------------------------------------
+        $rowCount = $rows->count();
 
-            // Skip completely empty rows (prevents noisy "required" errors for trailing lines)
-            $nonEmptyKeys = array_filter($rowData, function ($v) {
-                return !($v === null || $v === '');
-            });
-            if (empty($nonEmptyKeys)) {
-                continue;
-            }
+        if ($rowCount > self::MAX_ROWS) {
+            $this->total = $rowCount;
+            $this->errors[] = sprintf(
+                'File berisi %s baris, melebihi batas %s baris per import. Pecah file menjadi beberapa bagian.',
+                number_format($rowCount, 0, ',', '.'),
+                number_format(self::MAX_ROWS, 0, ',', '.')
+            );
 
-            $this->total++;
-
-            // Normalize default_points early (accept blanks, text, comma decimals)
-            $rowData['default_points'] = $this->normalizePoints($rowData['default_points'] ?? null);
-
-            try {
-                // ---------------------------------------------------------------
-                // 1. Validasi kolom wajib (dengan pesan Bahasa Indonesia per kolom)
-                // ---------------------------------------------------------------
-                $validator = Validator::make($rowData, [
-                    'type' => 'required|in:mcq_single,mcq_multiple,matching,essay',
-                    'difficulty' => 'required|in:easy,medium,hard',
-                    'question_text' => 'required|string',
-                    'default_points' => 'nullable|numeric|min:0',
-                ], [
-                    'type.required' => 'Tipe soal wajib diisi.',
-                    'type.in' => 'Tipe soal tidak dikenal. Nilai valid: mcq_single, mcq_multiple, matching, essay.',
-                    'difficulty.required' => 'Tingkat kesulitan wajib diisi.',
-                    'difficulty.in' => 'Tingkat kesulitan tidak dikenal. Nilai valid: easy, medium, hard.',
-                    'question_text.required' => 'Teks soal wajib diisi.',
-                    'question_text.string' => 'Teks soal harus berupa teks.',
-                    'default_points.numeric' => 'Poin default harus berupa angka.',
-                    'default_points.min' => 'Poin default tidak boleh negatif.',
-                ]);
-
-                if ($validator->fails()) {
-                    foreach ($validator->errors()->messages() as $column => $messages) {
-                        $this->errors[] = $this->formatRowError($rowNumber, $column, implode(' ', $messages));
-                    }
-                    $this->skipped++;
-                    continue;
-                }
-
-                // ---------------------------------------------------------------
-                // 2. Parsing opsi / jawaban / pasangan
-                // ---------------------------------------------------------------
-                $options = $this->parseOptions($rowData);
-                [$singleAnswer, $multipleAnswers] = $this->parseCorrectAnswers($rowData);
-                $pairs = $this->parsePairs($rowData);
-                $tags = $this->parseTags($rowData);
-
-                // ---------------------------------------------------------------
-                // 3. Validasi spesifik per tipe soal
-                // ---------------------------------------------------------------
-                $typeError = $this->validateByType($rowData['type'], $options, $singleAnswer, $multipleAnswers, $pairs);
-                if ($typeError !== null) {
-                    $this->errors[] = $this->formatRowError($rowNumber, $typeError[0], $typeError[1]);
-                    $this->skipped++;
-                    continue;
-                }
-
-                // ---------------------------------------------------------------
-                // 4. Simpan (DILEWATI total saat dry-run)
-                // ---------------------------------------------------------------
-                if (!$this->dryRun) {
-                    $category = $this->resolveCategory($rowData['category'] ?? null);
-
-                    QuestionBank::create([
-                        'category_id' => $category ? $category->id : null,
-                        'type' => $rowData['type'],
-                        'difficulty' => $rowData['difficulty'],
-                        'question_text' => $rowData['question_text'],
-                        'options' => $options,
-                        'correct_answer' => $rowData['type'] === 'mcq_single' ? $singleAnswer : null,
-                        'correct_answer_multiple' => $rowData['type'] === 'mcq_multiple' ? $multipleAnswers : null,
-                        'pairs' => $rowData['type'] === 'matching' ? $pairs : null,
-                        'default_points' => ($rowData['default_points'] ?? null) !== null ? $rowData['default_points'] : 1,
-                        'explanation' => !empty($rowData['explanation']) ? $rowData['explanation'] : null,
-                        'tags' => $tags,
-                        'question_image' => !empty($rowData['image_url']) ? $rowData['image_url'] : null,
-                        'is_active' => $this->parseBoolean($rowData['is_active'] ?? null, true),
-                        'is_verified' => $this->parseBoolean($rowData['is_verified'] ?? null, false),
-                        'created_by' => Auth::id(),
-                    ]);
-                }
-
-                $this->imported++;
-            } catch (\Exception $e) {
-                $this->errors[] = "Baris {$rowNumber} — " . $e->getMessage();
-                $this->skipped++;
-            }
+            return;
         }
+
+        $processRows = function () use ($rows) {
+            foreach ($rows as $index => $row) {
+                $rowNumber = $index + 2; // +2 because of header row and 0-index
+                $rowData = array_map(function ($v) {
+                    if (is_string($v)) {
+                        return trim($v);
+                    }
+                    return $v;
+                }, $row->toArray());
+
+                // Skip completely empty rows (prevents noisy "required" errors for trailing lines)
+                $nonEmptyKeys = array_filter($rowData, function ($v) {
+                    return !($v === null || $v === '');
+                });
+                if (empty($nonEmptyKeys)) {
+                    continue;
+                }
+
+                $this->total++;
+
+                // Normalize default_points early (accept blanks, text, comma decimals)
+                $rowData['default_points'] = $this->normalizePoints($rowData['default_points'] ?? null);
+
+                try {
+                    // ---------------------------------------------------------------
+                    // 1. Validasi kolom wajib (dengan pesan Bahasa Indonesia per kolom)
+                    // ---------------------------------------------------------------
+                    $validator = Validator::make($rowData, [
+                        'type' => 'required|in:mcq_single,mcq_multiple,matching,essay',
+                        'difficulty' => 'required|in:easy,medium,hard',
+                        'question_text' => 'required|string',
+                        'default_points' => 'nullable|numeric|min:0',
+                    ], [
+                        'type.required' => 'Tipe soal wajib diisi.',
+                        'type.in' => 'Tipe soal tidak dikenal. Nilai valid: mcq_single, mcq_multiple, matching, essay.',
+                        'difficulty.required' => 'Tingkat kesulitan wajib diisi.',
+                        'difficulty.in' => 'Tingkat kesulitan tidak dikenal. Nilai valid: easy, medium, hard.',
+                        'question_text.required' => 'Teks soal wajib diisi.',
+                        'question_text.string' => 'Teks soal harus berupa teks.',
+                        'default_points.numeric' => 'Poin default harus berupa angka.',
+                        'default_points.min' => 'Poin default tidak boleh negatif.',
+                    ]);
+
+                    if ($validator->fails()) {
+                        foreach ($validator->errors()->messages() as $column => $messages) {
+                            $this->errors[] = $this->formatRowError($rowNumber, $column, implode(' ', $messages));
+                        }
+                        $this->skipped++;
+                        continue;
+                    }
+
+                    // ---------------------------------------------------------------
+                    // 2. Parsing opsi / jawaban / pasangan
+                    //    Opsi WAJIB berbentuk [['id' => 'A', 'text' => '...'], ...]
+                    //    agar identik dengan jalur input manual (QuestionBankController::store()).
+                    // ---------------------------------------------------------------
+                    $options = $this->parseOptions($rowData);
+                    [$singleAnswer, $multipleAnswers] = $this->parseCorrectAnswers($rowData);
+
+                    // Normalisasi kunci jawaban agar konsisten dengan id opsi.
+                    $singleAnswer = $this->normalizeAnswerToOptionId($singleAnswer, $options);
+                    if (is_array($multipleAnswers)) {
+                        $normalizedMultiple = [];
+                        foreach ($multipleAnswers as $answerValue) {
+                            $normalized = $this->normalizeAnswerToOptionId((string) $answerValue, $options);
+                            if ($normalized !== null && $normalized !== '') {
+                                $normalizedMultiple[] = $normalized;
+                            }
+                        }
+                        $multipleAnswers = $normalizedMultiple ? array_values(array_unique($normalizedMultiple)) : null;
+                    }
+
+                    $pairs = $this->parsePairs($rowData);
+                    $tags = $this->parseTags($rowData);
+
+                    // ---------------------------------------------------------------
+                    // 3. Validasi spesifik per tipe soal
+                    // ---------------------------------------------------------------
+                    $typeError = $this->validateByType($rowData['type'], $options, $singleAnswer, $multipleAnswers, $pairs);
+                    if ($typeError !== null) {
+                        $this->errors[] = $this->formatRowError($rowNumber, $typeError[0], $typeError[1]);
+                        $this->skipped++;
+                        continue;
+                    }
+
+                    // ---------------------------------------------------------------
+                    // 4. Simpan (DILEWATI total saat dry-run)
+                    // ---------------------------------------------------------------
+                    if (!$this->dryRun) {
+                        $category = $this->resolveCategory($rowData['category'] ?? null);
+
+                        QuestionBank::create([
+                            'category_id' => $category ? $category->id : null,
+                            'type' => $rowData['type'],
+                            'difficulty' => $rowData['difficulty'],
+                            // Sanitasi XSS: teks dirender mentah ({!! ... !!}) di view admin & siswa.
+                            'question_text' => Purifier::clean($rowData['question_text']),
+                            'options' => $options,
+                            'correct_answer' => $rowData['type'] === 'mcq_single' ? $singleAnswer : null,
+                            'correct_answer_multiple' => $rowData['type'] === 'mcq_multiple' ? $multipleAnswers : null,
+                            'pairs' => $rowData['type'] === 'matching' ? $pairs : null,
+                            'default_points' => ($rowData['default_points'] ?? null) !== null ? $rowData['default_points'] : 1,
+                            'explanation' => !empty($rowData['explanation']) ? Purifier::clean($rowData['explanation']) : null,
+                            'tags' => $tags,
+                            'question_image' => !empty($rowData['image_url']) ? $rowData['image_url'] : null,
+                            'is_active' => $this->parseBoolean($rowData['is_active'] ?? null, true),
+                            'is_verified' => $this->parseBoolean($rowData['is_verified'] ?? null, false),
+                            'created_by' => Auth::id(),
+                        ]);
+                    }
+
+                    $this->imported++;
+                } catch (\Throwable $e) {
+                    $this->errors[] = "Baris {$rowNumber} — " . $e->getMessage();
+                    $this->skipped++;
+                }
+            }
+        };
+
+        // Dry-run tidak menulis apa pun sehingga tidak perlu transaksi.
+        if ($this->dryRun) {
+            $processRows();
+
+            return;
+        }
+
+        // Import sungguhan dibungkus satu transaksi: all-or-nothing per file.
+        DB::transaction($processRows);
     }
 
     /**
@@ -161,6 +224,8 @@ class QuestionBankImport implements ToCollection, WithHeadingRow
         ?array $pairs
     ): ?array {
         $optionCount = is_array($options) ? count($options) : 0;
+        $optionIds = $this->optionIds($options);
+        $availableIds = $optionIds ? implode(', ', $optionIds) : 'tidak ada';
 
         if ($type === 'mcq_single') {
             if (empty($singleAnswer)) {
@@ -168,6 +233,13 @@ class QuestionBankImport implements ToCollection, WithHeadingRow
             }
             if ($optionCount < 2) {
                 return ['option_a', 'Soal pilihan ganda wajib memiliki minimal 2 opsi jawaban.'];
+            }
+            if (!in_array(strtoupper((string) $singleAnswer), $optionIds, true)) {
+                return ['correct_answer', sprintf(
+                    'Jawaban benar "%s" tidak cocok dengan opsi yang tersedia (%s).',
+                    $singleAnswer,
+                    $availableIds
+                )];
             }
         }
 
@@ -177,6 +249,19 @@ class QuestionBankImport implements ToCollection, WithHeadingRow
             }
             if ($optionCount < 2) {
                 return ['option_a', 'Soal pilihan ganda multi-jawaban wajib memiliki minimal 2 opsi jawaban.'];
+            }
+
+            $invalidAnswers = array_values(array_filter(
+                array_map(fn ($answer) => (string) $answer, $multipleAnswers),
+                fn ($answer) => !in_array(strtoupper(trim($answer)), $optionIds, true)
+            ));
+
+            if ($invalidAnswers) {
+                return ['correct_answers', sprintf(
+                    'Jawaban benar "%s" tidak cocok dengan opsi yang tersedia (%s).',
+                    implode(', ', $invalidAnswers),
+                    $availableIds
+                )];
             }
         }
 
@@ -192,6 +277,24 @@ class QuestionBankImport implements ToCollection, WithHeadingRow
 
         // essay: tidak wajib jawaban benar
         return null;
+    }
+
+    /**
+     * Daftar id opsi (huruf besar) dari array opsi berbentuk [{id, text}, ...].
+     *
+     * @return array<int, string>
+     */
+    protected function optionIds(?array $options): array
+    {
+        $ids = [];
+
+        foreach ($options ?? [] as $option) {
+            if (is_array($option) && isset($option['id']) && trim((string) $option['id']) !== '') {
+                $ids[] = strtoupper(trim((string) $option['id']));
+            }
+        }
+
+        return $ids;
     }
 
     /**
@@ -258,30 +361,106 @@ class QuestionBankImport implements ToCollection, WithHeadingRow
     }
 
     /**
-     * Parse options from JSON or column-based inputs
+     * Parse options from JSON or column-based inputs.
+     *
+     * Selalu menghasilkan format yang SAMA dengan jalur input manual:
+     * [['id' => 'A', 'text' => 'Jakarta'], ['id' => 'B', 'text' => 'Bandung'], ...]
+     *
+     * Tanpa ini, nilai radio button di halaman ujian menjadi teks opsi
+     * (bukan huruf) sehingga checkAnswer() selalu false (soal selalu bernilai 0).
      */
     protected function parseOptions(array $row): ?array
     {
         if (!empty($row['options_json'])) {
             $decoded = json_decode($row['options_json'], true);
             if (json_last_error() === JSON_ERROR_NONE && is_array($decoded)) {
-                return array_values(array_filter($decoded, fn($value) => $value !== null && $value !== ''));
+                $normalized = $this->normalizeOptionsArray($decoded);
+                if ($normalized !== null) {
+                    return $normalized;
+                }
             }
         }
 
+        // Kolom option_a..option_f: id mengikuti huruf kolomnya (option_a => 'A'),
+        // sehingga tetap selaras dengan correct_answer yang berisi huruf.
         $options = [];
-        $optionKeys = ['option_a', 'option_b', 'option_c', 'option_d', 'option_e', 'option_f'];
-        foreach ($optionKeys as $key) {
-            if (!empty($row[$key])) {
-                $options[] = trim($row[$key]);
+        foreach (self::OPTION_LETTERS as $letter) {
+            $key = 'option_' . strtolower($letter);
+            if (isset($row[$key]) && trim((string) $row[$key]) !== '') {
+                $options[] = ['id' => $letter, 'text' => trim((string) $row[$key])];
             }
         }
 
-        if (empty($options) && !empty($row['options'])) {
-            $options = array_filter(array_map('trim', preg_split('/[|;,]+/', $row['options'])));
+        if ($options) {
+            return $options;
         }
 
-        return $options ? array_values($options) : null;
+        // Fallback: satu kolom "options" dipisah | ; atau ,
+        if (!empty($row['options'])) {
+            $parts = array_values(array_filter(
+                array_map('trim', preg_split('/[|;,]+/', (string) $row['options'])),
+                fn ($value) => $value !== ''
+            ));
+
+            if ($parts) {
+                $options = [];
+                foreach ($parts as $offset => $text) {
+                    $options[] = [
+                        'id' => self::OPTION_LETTERS[$offset] ?? chr(65 + $offset),
+                        'text' => $text,
+                    ];
+                }
+
+                return $options;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Normalisasi array opsi hasil json_decode menjadi [{id, text}, ...].
+     *
+     * Menerima dua bentuk input:
+     * - daftar string: ['Jakarta', 'Bandung'] → id A, B, C, ...
+     * - daftar objek: [['id' => 'A', 'text' => 'Jakarta'], ...] (dibiarkan)
+     */
+    protected function normalizeOptionsArray(array $decoded): ?array
+    {
+        $options = [];
+        $letterIndex = 0;
+
+        foreach ($decoded as $option) {
+            if (is_array($option)) {
+                $text = trim((string) ($option['text'] ?? ''));
+                if ($text === '') {
+                    continue;
+                }
+
+                $id = strtoupper(trim((string) ($option['id'] ?? '')));
+                if ($id === '') {
+                    $id = self::OPTION_LETTERS[$letterIndex] ?? chr(65 + $letterIndex);
+                }
+
+                $options[] = ['id' => $id, 'text' => $text];
+            } elseif (is_string($option) || is_numeric($option)) {
+                $text = trim((string) $option);
+                if ($text === '') {
+                    continue;
+                }
+
+                $options[] = [
+                    'id' => self::OPTION_LETTERS[$letterIndex] ?? chr(65 + $letterIndex),
+                    'text' => $text,
+                ];
+            } else {
+                continue;
+            }
+
+            $letterIndex++;
+        }
+
+        return $options ?: null;
     }
 
     /**
@@ -307,10 +486,10 @@ class QuestionBankImport implements ToCollection, WithHeadingRow
                 return [trim($decoded), null];
             }
             if (!empty($row['correct_answer'])) {
-                return [trim($row['correct_answer']), null];
+                return [trim((string) $row['correct_answer']), null];
             }
             if (!empty($row['correct_answers'])) {
-                $values = array_filter(array_map('trim', preg_split('/[|;,]+/', $row['correct_answers'])));
+                $values = array_filter(array_map('trim', preg_split('/[|;,]+/', (string) $row['correct_answers'])));
                 return [reset($values) ?: null, null];
             }
             return [null, null];
@@ -318,13 +497,13 @@ class QuestionBankImport implements ToCollection, WithHeadingRow
 
         if ($type === 'mcq_multiple') {
             if (is_array($decoded)) {
-                $filtered = array_values(array_filter($decoded, fn($value) => $value !== null && $value !== ''));
+                $filtered = array_values(array_filter($decoded, fn ($value) => $value !== null && $value !== ''));
                 if ($filtered) {
                     return [null, $filtered];
                 }
             }
             if (!empty($row['correct_answers'])) {
-                $values = array_filter(array_map('trim', preg_split('/[|;,]+/', $row['correct_answers'])));
+                $values = array_filter(array_map('trim', preg_split('/[|;,]+/', (string) $row['correct_answers'])));
                 return [null, $values ? array_values($values) : null];
             }
         }
@@ -333,7 +512,53 @@ class QuestionBankImport implements ToCollection, WithHeadingRow
     }
 
     /**
+     * Normalisasi kunci jawaban ke huruf id opsi ('A'..'F').
+     *
+     * Menerima:
+     * - huruf / berawalan huruf: "A", "a", "A.", "A) Jakarta"
+     * - teks opsi persis: "Jakarta" → id opsi yang teksnya cocok
+     *
+     * Jika tidak dapat dipetakan, nilai asli dikembalikan agar validateByType()
+     * menolak baris dengan pesan yang jelas (bukan tersimpan lalu dinilai 0).
+     */
+    protected function normalizeAnswerToOptionId(?string $answer, ?array $options): ?string
+    {
+        if ($answer === null) {
+            return null;
+        }
+
+        $answer = trim($answer);
+        if ($answer === '') {
+            return null;
+        }
+
+        // Bentuk huruf: "A", "a", "A.", "A)", "A - Jakarta"
+        if (preg_match('/^([A-Fa-f])(?:[\s\.\)\-\:].*)?$/u', $answer, $matches) === 1) {
+            return strtoupper($matches[1]);
+        }
+
+        // Bentuk teks opsi: cocokkan persis (case-insensitive) dengan teks opsi.
+        foreach ($options ?? [] as $option) {
+            if (!is_array($option)) {
+                continue;
+            }
+
+            $text = trim((string) ($option['text'] ?? ''));
+            $id = trim((string) ($option['id'] ?? ''));
+
+            if ($text !== '' && $id !== '' && mb_strtolower($text) === mb_strtolower($answer)) {
+                return strtoupper($id);
+            }
+        }
+
+        return $answer;
+    }
+
+    /**
      * Parse matching pairs from either JSON or pair columns
+     *
+     * Format sudah konsisten dengan jalur manual ({left, right}) dan dengan
+     * Question::checkAnswer() untuk tipe matching, sehingga tidak diubah.
      */
     protected function parsePairs(array $row): ?array
     {

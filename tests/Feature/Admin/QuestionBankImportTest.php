@@ -4,6 +4,10 @@ namespace Tests\Feature\Admin;
 
 use App\Exports\QuestionBankTemplateExport;
 use App\Imports\QuestionBankImport;
+use App\Models\Answer;
+use App\Models\Course;
+use App\Models\Exam;
+use App\Models\ExamAttempt;
 use App\Models\QuestionBank;
 use App\Models\QuestionBankImportHistory;
 use App\Models\User;
@@ -412,4 +416,276 @@ test('markAsCompleted mengisi total_rows dan success rate', function () {
     expect($history->skipped_count)->toBe(1);
     expect($history->error_count)->toBe(1);
     expect($history->success_rate)->toBe(75.0);
+});
+
+/*
+|--------------------------------------------------------------------------
+| P0 BLOCKER: opsi import harus berformat [{id, text}] agar grading benar
+|--------------------------------------------------------------------------
+*/
+
+/**
+ * Bangun konteks ujian minimal untuk pengujian clone + grading.
+ *
+ * @return array{0: User, 1: Exam}
+ */
+function questionBankImportExamContext(): array
+{
+    $guru = User::factory()->create([
+        'role' => 'guru',
+        'email_verified_at' => now(),
+        'is_active' => true,
+    ]);
+
+    $course = Course::factory()->create(['instructor_id' => $guru->id]);
+
+    $exam = Exam::factory()->create([
+        'course_id' => $course->id,
+        'created_by' => $guru->id,
+        'pass_score' => 60,
+        'shuffle_options' => false,
+    ]);
+
+    return [$guru, $exam];
+}
+
+test('import mcq_single menyimpan opsi berformat id+text dan kunci berupa huruf', function () {
+    $admin = questionBankImportAdmin();
+    Auth::login($admin);
+
+    $path = questionBankImportCreatePath([
+        [
+            'type' => 'mcq_single',
+            'difficulty' => 'easy',
+            'question_text' => 'Ibu kota Indonesia?',
+            'default_points' => '1',
+            'option_a' => 'Jakarta',
+            'option_b' => 'Bandung',
+            'option_c' => 'Surabaya',
+            'correct_answer' => 'A',
+        ],
+    ]);
+
+    $import = new QuestionBankImport();
+    Excel::import($import, $path);
+
+    $stats = $import->getStats();
+    expect($stats['imported'])->toBe(1);
+
+    $question = QuestionBank::firstOrFail();
+
+    // Format opsi harus identik dengan jalur input manual: [['id'=>'A','text'=>...], ...]
+    expect($question->options)->toBe([
+        ['id' => 'A', 'text' => 'Jakarta'],
+        ['id' => 'B', 'text' => 'Bandung'],
+        ['id' => 'C', 'text' => 'Surabaya'],
+    ]);
+    expect($question->correct_answer)->toBe('A');
+});
+
+test('grading e2e: soal hasil import yang di-clone ke ujian bernilai benar (bukan 0)', function () {
+    $admin = questionBankImportAdmin();
+    Auth::login($admin);
+
+    $path = questionBankImportCreatePath([
+        [
+            'type' => 'mcq_single',
+            'difficulty' => 'easy',
+            'question_text' => 'Ibu kota Indonesia?',
+            'default_points' => '4',
+            'option_a' => 'Jakarta',
+            'option_b' => 'Bandung',
+            'option_c' => 'Surabaya',
+            'correct_answer' => 'A',
+        ],
+    ]);
+
+    $import = new QuestionBankImport();
+    Excel::import($import, $path);
+
+    $bankQuestion = QuestionBank::firstOrFail();
+
+    [$guru, $exam] = questionBankImportExamContext();
+
+    $question = $bankQuestion->cloneToExam($exam->id, 1, 4);
+
+    // Opsi hasil clone tetap berformat [{id, text}]
+    expect($question->fresh()->options)->toBe($bankQuestion->options);
+    expect($question->fresh()->correct_answer)->toBe('A');
+
+    // Simulasi nilai yang dikirim form ujian: take.blade.php mengirim $optionId (huruf),
+    // karena opsi sudah berbentuk array.
+    $optionIdSubmittedByView = $question->options[0]['id'];
+    expect($optionIdSubmittedByView)->toBe('A');
+
+    $student = User::factory()->create(['role' => 'siswa', 'is_active' => true]);
+
+    $attempt = ExamAttempt::create([
+        'exam_id' => $exam->id,
+        'user_id' => $student->id,
+        'is_guest' => false,
+        'status' => 'submitted',
+    ]);
+
+    Answer::create([
+        'attempt_id' => $attempt->id,
+        'question_id' => $question->id,
+        'answer' => $optionIdSubmittedByView,
+    ]);
+
+    // Penilaian otomatis MCQ terjadi di autoGrade() (memanggil Question::checkAnswer()).
+    $attempt->refresh()->autoGrade();
+    $attempt->refresh();
+
+    $answer = $attempt->answers()->where('question_id', $question->id)->first();
+
+    expect($answer->is_correct)->toBeTrue();
+    expect((float) $answer->points_earned)->toBe(4.0);
+    expect((float) $attempt->score)->toBe(100.0);
+    expect($attempt->passed)->toBeTrue();
+
+    // Kontrak checkAnswer() untuk jawaban yang benar
+    expect($question->fresh()->checkAnswer('A'))->toBeTrue();
+    expect($question->fresh()->checkAnswer('B'))->toBeFalse();
+
+    // Jawaban berupa TEKS opsi tidak lagi menjadi representasi jawaban yang dinilai
+    // (dulu teks inilah yang dikirim form sehingga selalu salah).
+    expect($question->fresh()->checkAnswer('Jakarta'))->toBeFalse();
+});
+
+test('import mcq_multiple menyimpan opsi id+text dan kunci multi-jawaban tetap huruf', function () {
+    $admin = questionBankImportAdmin();
+    Auth::login($admin);
+
+    $path = questionBankImportCreatePath([
+        [
+            'type' => 'mcq_multiple',
+            'difficulty' => 'easy',
+            'question_text' => 'Manakah bilangan genap?',
+            'default_points' => '2',
+            'option_a' => '2',
+            'option_b' => '3',
+            'option_c' => '4',
+            'correct_answers' => 'A,C',
+        ],
+    ]);
+
+    $import = new QuestionBankImport();
+    Excel::import($import, $path);
+
+    $question = QuestionBank::firstOrFail();
+
+    expect($question->options)->toBe([
+        ['id' => 'A', 'text' => '2'],
+        ['id' => 'B', 'text' => '3'],
+        ['id' => 'C', 'text' => '4'],
+    ]);
+    expect($question->correct_answer_multiple)->toBe(['A', 'C']);
+
+    $clone = $question->cloneToExam(Exam::factory()->create()->id, 1, 2);
+    expect($clone->fresh()->checkAnswer(['C', 'A']))->toBeTrue();
+    expect($clone->fresh()->checkAnswer(['A']))->toBeFalse();
+});
+
+/*
+|--------------------------------------------------------------------------
+| P0 XSS: question_text & explanation disanitasi
+|--------------------------------------------------------------------------
+*/
+
+test('question_text dan explanation hasil import tersimpan tanpa tag script', function () {
+    $admin = questionBankImportAdmin();
+    Auth::login($admin);
+
+    $path = questionBankImportCreatePath([
+        [
+            'type' => 'essay',
+            'difficulty' => 'easy',
+            'question_text' => '<script>alert(1)</script>Jelaskan fotosintesis',
+            'explanation' => '<script>alert(2)</script>Proses tumbuhan',
+            'default_points' => '1',
+        ],
+    ]);
+
+    $import = new QuestionBankImport();
+    Excel::import($import, $path);
+
+    expect($import->getStats()['imported'])->toBe(1);
+
+    $question = QuestionBank::firstOrFail();
+
+    expect($question->question_text)->not->toContain('<script');
+    expect($question->question_text)->toContain('Jelaskan fotosintesis');
+    expect($question->explanation)->not->toContain('<script');
+});
+
+/*
+|--------------------------------------------------------------------------
+| P0: batas jumlah baris per import
+|--------------------------------------------------------------------------
+*/
+
+test('file melebihi MAX_ROWS tidak diproses dan menghasilkan error batas baris', function () {
+    $admin = questionBankImportAdmin();
+    Auth::login($admin);
+
+    $rows = [];
+    for ($i = 0; $i < QuestionBankImport::MAX_ROWS + 1; $i++) {
+        $rows[] = [
+            'type' => 'essay',
+            'difficulty' => 'easy',
+            'question_text' => 'Soal nomor ' . ($i + 1),
+            'default_points' => '1',
+        ];
+    }
+
+    $path = questionBankImportCreatePath($rows);
+
+    $import = new QuestionBankImport();
+    Excel::import($import, $path);
+
+    $stats = $import->getStats();
+
+    expect($stats['imported'])->toBe(0);
+    expect($stats['total'])->toBe(QuestionBankImport::MAX_ROWS + 1);
+    expect($stats['errors'])->toHaveCount(1);
+    expect($stats['errors'][0])->toContain('melebihi batas');
+    expect($stats['errors'][0])->toContain('2.000');
+    expect(QuestionBank::count())->toBe(0);
+});
+
+/*
+|--------------------------------------------------------------------------
+| P0: correct_answer harus cocok dengan id opsi yang ada
+|--------------------------------------------------------------------------
+*/
+
+test('correct_answer menunjuk opsi yang tidak ada ditolak', function () {
+    $admin = questionBankImportAdmin();
+    Auth::login($admin);
+
+    $path = questionBankImportCreatePath([
+        [
+            'type' => 'mcq_single',
+            'difficulty' => 'easy',
+            'question_text' => 'Soal dengan kunci F padahal opsi hanya A-D',
+            'default_points' => '1',
+            'option_a' => 'Satu',
+            'option_b' => 'Dua',
+            'option_c' => 'Tiga',
+            'option_d' => 'Empat',
+            'correct_answer' => 'F',
+        ],
+    ]);
+
+    $import = new QuestionBankImport();
+    Excel::import($import, $path);
+
+    $stats = $import->getStats();
+
+    expect($stats['imported'])->toBe(0);
+    expect($stats['skipped'])->toBe(1);
+    expect($stats['errors'][0])->toContain('correct_answer');
+    expect($stats['errors'][0])->toContain('tidak cocok dengan opsi');
+    expect(QuestionBank::count())->toBe(0);
 });
