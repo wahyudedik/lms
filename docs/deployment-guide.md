@@ -198,6 +198,123 @@ tail -n 50 /var/www/lms/storage/logs/worker.log
 
 Untuk troubleshooting rinci langkah demi langkah, lihat [`docs/vps-supervisor-cron-guide.md`](vps-supervisor-cron-guide.md:1).
 
+## Kapasitas Ujian Massal (87+ PC)
+
+Target acuan: **87 PC, 1 sesi ujian bersamaan**, di server Contabo 4 vCPU / 8 GB RAM
+(Nginx + PHP-FPM, MySQL 8, Supervisor queue worker). Perkiraan beban puncak
+~30 req/s dan ~150 query/s — aman **asalkan** setelan berikut diterapkan sebelum ujian.
+
+### 1. PHP-FPM
+
+Edit `/etc/php/8.2/fpm/pool.d/www.conf`:
+
+```ini
+pm = dynamic
+pm.max_children = 80
+pm.start_servers = 10
+pm.min_spare_servers = 5
+pm.max_spare_servers = 15
+pm.max_requests = 500
+```
+
+Rumus `pm.max_children`:
+
+```
+(RAM tersedia untuk PHP − memori proses lain) / rata-rata RSS per worker
+= (8 GB − ±2 GB untuk OS + MySQL + Redis + queue worker) / ±70 MB
+≈ 80 worker
+```
+
+- `pm.max_children` terlalu kecil → request mengantre/504 saat 87 siswa submit bersamaan.
+- Terlalu besar → OOM killer mematikan worker. Setelah ubah, cek `free -m` saat ujian berjalan.
+
+### 2. Queue Worker (Supervisor)
+
+File `/etc/supervisor/conf.d/lms-worker.conf` — naikkan proses saat ujian:
+
+```ini
+[program:lms-worker]
+process_name=%(program_name)s_%(process_num)02d
+command=php /var/www/lms/artisan queue:work --sleep=3 --tries=3 --max-time=3600
+autostart=true
+autorestart=true
+stopasgroup=true
+killasgroup=true
+user=www-data
+numprocs=4
+redirect_stderr=true
+stdout_logfile=/var/www/lms/storage/logs/worker.log
+stopwaitsecs=3600
+```
+
+Lalu:
+
+```bash
+sudo supervisorctl reread
+sudo supervisorctl update
+sudo supervisorctl status lms-worker:*
+```
+
+### 3. MySQL
+
+`max_connections` harus >= 150 (80 PHP-FPM worker + queue worker + cron + koneksi admin).
+Cek dengan `SHOW VARIABLES LIKE 'max_connections';`. Bila kurang, set di
+`/etc/mysql/mysql.conf.d/mysqld.cnf`:
+
+```ini
+[mysqld]
+max_connections = 200
+```
+
+### 4. Checklist Pra-Ujian
+
+```bash
+# 1. Queue worker (harus 4 proses RUNNING saat ujian)
+sudo supervisorctl status lms-worker:*
+
+# 2. Cache konfigurasi & rute terbaru
+cd /var/www/lms && php artisan config:cache && php artisan route:cache && php artisan view:cache
+
+# 3. Bersihkan cache lama (wajib setelah CACHE_STORE=file)
+php artisan cache:clear
+
+# 4. Restart queue worker agar memakai kode & config terbaru
+php artisan queue:restart
+
+# 5. Restart PHP-FPM agar www.conf baru dipakai
+sudo systemctl restart php8.2-fpm
+
+# 6. Verifikasi OPcache aktif dan tidak memeriksa perubahan file (lebih cepat)
+php -i | grep -E 'opcache.enable|opcache.validate_timestamps'
+# harus: opcache.enable => On, opcache.validate_timestamps => Off
+# (set opcache.validate_timestamps=0 di /etc/php/8.2/fpm/conf.d/10-opcache.ini lalu restart php8.2-fpm)
+
+# 7. Pastikan .env produksi: CACHE_STORE=file, SESSION_LIFETIME=240, QUEUE_CONNECTION=database
+grep -E '^(CACHE_STORE|SESSION_LIFETIME|QUEUE_CONNECTION)=' /var/www/lms/.env
+```
+
+Lalu lakukan **smoke test dari 2–3 PC** di lab: login, buka ujian, simpan jawaban,
+submit, dan buka halaman review. Pastikan tidak ada 429/504 di `storage/logs/laravel.log`.
+
+> Catatan kapasitas pada kode: limiter login gagal = 120/menit per IP
+> (87 PC di belakang 1 IP NAT), token ujian guest = 60/menit per IP,
+> endpoint anti-cheat = 60/menit per user dengan bucket `exam-anticheat` terpisah
+> dari komentar materi, dan `TrackUserActivity` tidak lagi menulis log aktivitas
+> untuk route ujian (hemat job queue + 2x tulis DB per request).
+
+### 5. Pasca-Ujian
+
+Kembalikan setelan ke kondisi normal agar memori lega di luar jam ujian:
+
+```bash
+# 1. Turunkan worker ke default 2 proses
+sudo sed -i 's/^numprocs=4/numprocs=2/' /etc/supervisor/conf.d/lms-worker.conf
+sudo supervisorctl reread && sudo supervisorctl update
+
+# 2. Turunkan pm.max_children ke nilai normal (mis. 20-30), lalu
+sudo systemctl restart php8.2-fpm
+```
+
 ## Troubleshooting
 
 ### Halaman Blank / Error 500

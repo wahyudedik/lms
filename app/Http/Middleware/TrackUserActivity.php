@@ -5,6 +5,7 @@ namespace App\Http\Middleware;
 use App\Jobs\LogUserActivity;
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\Response;
 
 class TrackUserActivity
@@ -84,10 +85,19 @@ class TrackUserActivity
             '*.svg',
             '*.woff',
             '*.ttf',
+            // Route ujian: hindari job queue + 2x tulis DB per request saat 87 siswa ujian bersamaan.
+            '*/exams/*/attempts/*',
+            '*/attempts/*/save-answer',
+            '*/attempts/*/time-remaining',
+            '*/attempts/*/track-*',
+            '*/attempts/*/log-violation',
+            'guest/exams/*',
+            // Route ujian guest memakai prefix URL `exam/` (name `guest.exams.*`).
+            'exam/*',
         ];
 
         foreach ($skipPatterns as $pattern) {
-            if ($request->is($pattern)) {
+            if (Str::is($pattern, $request->path())) {
                 return true;
             }
         }

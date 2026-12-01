@@ -29,9 +29,10 @@ class GuestExamController extends Controller
             'token' => 'required|string|size:8',
         ]);
 
-        // Bug #27: Rate limiting on token verification
+        // Bug #27: Rate limiting on token verification.
+        // 60/menit per IP: 87 siswa 1 lab di belakang 1 IP NAT.
         $throttleKey = 'guest-token-'.$request->ip();
-        if (RateLimiter::tooManyAttempts($throttleKey, 5)) {
+        if (RateLimiter::tooManyAttempts($throttleKey, 60)) {
             return back()->withErrors([
                 'token' => 'Terlalu banyak percobaan. Silakan tunggu beberapa menit.',
             ]);
@@ -305,9 +306,11 @@ class GuestExamController extends Controller
 
     public function reviewByToken(Request $request, $token)
     {
-        // Tech debt fix: rate limit review endpoint (10 attempts / 60s per IP)
+        // Tech debt fix: rate limit review endpoint (30 attempts / 60s per IP).
+        // Review tidak seberat masuk ujian, tapi 87 siswa bisa review bersamaan
+        // (1 lab di belakang 1 IP NAT).
         $throttleKey = 'guest-review-'.$request->ip();
-        if (RateLimiter::tooManyAttempts($throttleKey, 10)) {
+        if (RateLimiter::tooManyAttempts($throttleKey, 30)) {
             return back()->withErrors([
                 'token' => 'Terlalu banyak percobaan. Silakan tunggu beberapa menit.',
             ]);

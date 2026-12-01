@@ -214,7 +214,7 @@ class AppServiceProvider extends ServiceProvider
      * would exhaust the quota in seconds -> HTTP 429). Instead we enforce:
      *
      *  - 5 attempts / minute per email + IP (per student account)
-     *  - 30 failed attempts / minute per IP (anti brute-force)
+     *  - 120 failed attempts / minute per IP (anti brute-force)
      *
      * The per-IP limit deliberately only counts FAILED logins (`after`): a
      * lab of 60 computers that share one public IP (NAT/proxy) must be able
@@ -233,7 +233,8 @@ class AppServiceProvider extends ServiceProvider
                 Limit::perMinute(5)
                     ->by($email . '|' . $request->ip())
                     ->response(fn (Request $request, array $headers = []) => $this->loginThrottleResponse($request, $headers)),
-                Limit::perMinute(30)
+                // 120/menit per IP: ruang lab 87 PC di belakang 1 IP NAT; hanya menghitung login GAGAL.
+                Limit::perMinute(120)
                     ->by((string) $request->ip())
                     ->after(fn ($response) => $this->isFailedLoginResponse($response))
                     ->response(fn (Request $request, array $headers = []) => $this->loginThrottleResponse($request, $headers)),

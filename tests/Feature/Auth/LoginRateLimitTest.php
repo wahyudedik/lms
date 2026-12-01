@@ -121,12 +121,14 @@ test('a successful login resets the email counter so later failures start over',
         ->not->toContain('Terlalu banyak');
 });
 
-test('31 failed attempts from the same IP with different emails never returns a 500', function () use ($clearLoginBuckets) {
+test('121 failed attempts from the same IP with different emails never returns a 500', function () use ($clearLoginBuckets) {
     $clearLoginBuckets([]);
 
     $lastResponse = null;
 
-    for ($attempt = 1; $attempt <= 31; $attempt++) {
+    // Limit per IP dinaikkan ke 120/menit (ruang lab 87 PC di belakang 1 IP NAT),
+    // sehingga throttle baru terjadi pada percobaan ke-121.
+    for ($attempt = 1; $attempt <= 121; $attempt++) {
         $lastResponse = $this->post('/login', [
             'email' => "student{$attempt}@example.com",
             'password' => 'wrong-password',
