@@ -330,9 +330,11 @@ class ExamController extends Controller
         // Check authorization using policy
         $this->authorize('view', $exam);
 
-        $exam->load(['attempts.user', 'questions']);
+        $exam->load('questions');
 
-        $classId = $request->query('class_id');
+        $filters = $this->validateResultsFilters($request);
+
+        $classId = $filters['class_id'] ?? null;
 
         // Fetch classes relevant to the exam's course
         $classes = \App\Models\SchoolClass::whereHas('users', function ($q) use ($exam) {
@@ -408,58 +410,42 @@ class ExamController extends Controller
                 ->whereNotIn('id', $attemptedUserIds)
                 ->with('schoolClass:id,name')
                 ->select('id', 'name', 'email', 'gender', 'profile_photo', 'school_class_id')
+                ->orderBy('name')
                 ->paginate(20)
                 ->withQueryString();
         } else {
-            $attemptsQuery = $exam->attempts()
-                ->where('status', '!=', 'in_progress');
-
-            if ($classId) {
-                $attemptsQuery->whereHas('user', fn($q) => $q->where('school_class_id', $classId));
-            }
-
-            if ($request->query('filter') === 'best') {
-                $userBestQuery = \App\Models\ExamAttempt::where('exam_id', $exam->id)
-                    ->where('status', '!=', 'in_progress')
-                    ->whereNotNull('user_id');
-
-                if ($classId) {
-                    $userBestQuery->whereHas('user', fn($q) => $q->where('school_class_id', $classId));
-                }
-
-                $userBestIds = $userBestQuery
-                    ->select('id', 'user_id', 'score')
-                    ->get()
-                    ->groupBy('user_id')
-                    ->map(fn($group) => $group->sortByDesc('score')->first()->id)
-                    ->values()
-                    ->toArray();
-
-                $guestBestIds = [];
-                if (!$classId) {
-                    $guestBestIds = \App\Models\ExamAttempt::where('exam_id', $exam->id)
-                        ->where('status', '!=', 'in_progress')
-                        ->whereNull('user_id')
-                        ->select('id', 'guest_email', 'score')
-                        ->get()
-                        ->groupBy('guest_email')
-                        ->map(fn($group) => $group->sortByDesc('score')->first()->id)
-                        ->values()
-                        ->toArray();
-                }
-
-                $bestAttemptIds = array_merge($userBestIds, $guestBestIds);
-                $attemptsQuery->whereIn('id', $bestAttemptIds);
-            }
-
-            $attempts = $attemptsQuery
+            $attempts = $exam->attempts()
+                ->where('status', '!=', 'in_progress')
+                ->filterResults($filters + ['exam_id' => $exam->id])
+                ->orderByStudentName()
                 ->with('user.schoolClass')
-                ->latest()
                 ->paginate(20)
                 ->withQueryString();
         }
 
         return view('guru.exams.results', compact('exam', 'statistics', 'attempts', 'unattemptedUsers', 'activeTab', 'unattemptedCount', 'classes'));
+    }
+
+    /**
+     * Validate and normalize the exam-results filter query string.
+     *
+     * @return array<string, mixed>
+     */
+    private function validateResultsFilters(Request $request): array
+    {
+        $validated = $request->validate([
+            'name' => ['nullable', 'string', 'max:100'],
+            'min_score' => ['nullable', 'numeric', 'between:0,100'],
+            'max_score' => ['nullable', 'numeric', 'gte:min_score'],
+            'result' => ['nullable', 'in:passed,failed,pending'],
+            'from' => ['nullable', 'date'],
+            'to' => ['nullable', 'date', 'after_or_equal:from'],
+            'class_id' => ['nullable', 'exists:school_classes,id'],
+            'filter' => ['nullable', 'in:all,best'],
+            'tab' => ['nullable', 'in:attempts,unattempted'],
+        ]);
+
+        return array_filter($validated, fn ($value) => $value !== null && $value !== '');
     }
 
     /**

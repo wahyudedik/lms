@@ -210,73 +210,7 @@ class ReportController extends Controller
             'Anda tidak memiliki akses ke ujian ini.'
         );
 
-        $classId = $request->query('class_id');
-
-        $attemptsQuery = $exam->attempts()
-            ->with(['user.schoolClass', 'exam'])
-            ->where('status', '!=', 'in_progress')
-            ->orderByDesc('submitted_at');
-
-        if ($classId) {
-            $attemptsQuery->whereHas('user', fn($q) => $q->where('school_class_id', $classId));
-        }
-
-        $userBestQuery = \App\Models\ExamAttempt::where('exam_id', $exam->id)
-            ->where('status', '!=', 'in_progress')
-            ->whereNotNull('user_id');
-
-        if ($classId) {
-            $userBestQuery->whereHas('user', fn($q) => $q->where('school_class_id', $classId));
-        }
-
-        $userBestIds = $userBestQuery
-            ->select('id', 'user_id', 'score')
-            ->get()
-            ->groupBy('user_id')
-            ->map(fn($group) => $group->sortByDesc('score')->first()->id)
-            ->values()
-            ->toArray();
-
-        $guestBestIds = [];
-        if (!$classId) {
-            $guestBestIds = \App\Models\ExamAttempt::where('exam_id', $exam->id)
-                ->where('status', '!=', 'in_progress')
-                ->whereNull('user_id')
-                ->select('id', 'guest_email', 'score')
-                ->get()
-                ->groupBy('guest_email')
-                ->map(fn($group) => $group->sortByDesc('score')->first()->id)
-                ->values()
-                ->toArray();
-        }
-
-        $bestAttemptIds = array_merge($userBestIds, $guestBestIds);
-        $attemptsQuery->whereIn('id', $bestAttemptIds);
-
-        $attempts = $attemptsQuery->get();
-
-        $attemptedUserIds = $attempts->pluck('user_id')->unique()->filter()->toArray();
-
-        $unattemptedQuery = \App\Models\User::whereIn('role', ['siswa', 'mahasiswa'])
-            ->whereHas('enrollments', fn ($q) => $q->where('course_id', $exam->course_id)->where('status', 'active'))
-            ->whereNotIn('id', $attemptedUserIds);
-
-        if ($classId) {
-            $unattemptedQuery->where('school_class_id', $classId);
-        }
-
-        $unattemptedStudents = $unattemptedQuery
-            ->with('schoolClass:id,name')
-            ->get();
-
-        foreach ($unattemptedStudents as $student) {
-            $unattemptedAttempt = new \App\Models\ExamAttempt([
-                'status' => 'unattempted',
-            ]);
-            $unattemptedAttempt->setRelation('user', $student);
-            $unattemptedAttempt->setRelation('exam', $exam);
-            $attempts->push($unattemptedAttempt);
-        }
+        $attempts = $this->gradeExportAttempts($request, $exam);
 
         $filename = sprintf(
             'nilai_%s_%s.xlsx',
@@ -291,60 +225,34 @@ class ReportController extends Controller
     }
 
     /**
-     * Export specific exam grades to PDF
+     * Build the ordered grade-export collection (applied filters + unattempted
+     * students) shared by the Excel and PDF exports.
+     *
+     * @return \Illuminate\Support\Collection<int, \App\Models\ExamAttempt>
      */
-    public function exportGradesPdf(Request $request, Exam $exam)
+    private function gradeExportAttempts(Request $request, Exam $exam)
     {
-        abort_if(
-            auth()->user()->role !== 'admin' && $exam->course->instructor_id !== auth()->id(),
-            403,
-            'Anda tidak memiliki akses ke ujian ini.'
-        );
+        $filters = $request->validate([
+            'name' => ['nullable', 'string', 'max:100'],
+            'min_score' => ['nullable', 'numeric', 'between:0,100'],
+            'max_score' => ['nullable', 'numeric', 'gte:min_score'],
+            'result' => ['nullable', 'in:passed,failed,pending'],
+            'from' => ['nullable', 'date'],
+            'to' => ['nullable', 'date', 'after_or_equal:from'],
+            'class_id' => ['nullable', 'exists:school_classes,id'],
+            'filter' => ['nullable', 'in:all,best'],
+        ]);
 
-        $classId = $request->query('class_id');
+        $filters = array_filter($filters, fn ($value) => $value !== null && $value !== '');
 
-        $attemptsQuery = $exam->attempts()
+        $classId = $filters['class_id'] ?? null;
+
+        $attempts = $exam->attempts()
             ->with(['user.schoolClass', 'exam'])
             ->where('status', '!=', 'in_progress')
-            ->orderByDesc('submitted_at');
-
-        if ($classId) {
-            $attemptsQuery->whereHas('user', fn($q) => $q->where('school_class_id', $classId));
-        }
-
-        $userBestQuery = \App\Models\ExamAttempt::where('exam_id', $exam->id)
-            ->where('status', '!=', 'in_progress')
-            ->whereNotNull('user_id');
-
-        if ($classId) {
-            $userBestQuery->whereHas('user', fn($q) => $q->where('school_class_id', $classId));
-        }
-
-        $userBestIds = $userBestQuery
-            ->select('id', 'user_id', 'score')
-            ->get()
-            ->groupBy('user_id')
-            ->map(fn($group) => $group->sortByDesc('score')->first()->id)
-            ->values()
-            ->toArray();
-
-        $guestBestIds = [];
-        if (!$classId) {
-            $guestBestIds = \App\Models\ExamAttempt::where('exam_id', $exam->id)
-                ->where('status', '!=', 'in_progress')
-                ->whereNull('user_id')
-                ->select('id', 'guest_email', 'score')
-                ->get()
-                ->groupBy('guest_email')
-                ->map(fn($group) => $group->sortByDesc('score')->first()->id)
-                ->values()
-                ->toArray();
-        }
-
-        $bestAttemptIds = array_merge($userBestIds, $guestBestIds);
-        $attemptsQuery->whereIn('id', $bestAttemptIds);
-
-        $attempts = $attemptsQuery->get();
+            ->filterResults($filters + ['exam_id' => $exam->id])
+            ->orderByStudentName()
+            ->get();
 
         $attemptedUserIds = $attempts->pluck('user_id')->unique()->filter()->toArray();
 
@@ -368,6 +276,31 @@ class ReportController extends Controller
             $unattemptedAttempt->setRelation('exam', $exam);
             $attempts->push($unattemptedAttempt);
         }
+
+        return $attempts
+            ->sortBy(
+                fn ($attempt) => \Illuminate\Support\Str::lower(
+                    $attempt->is_guest
+                        ? ($attempt->guest_name ?? '')
+                        : (optional($attempt->user)->name ?? '')
+                ),
+                SORT_NATURAL | SORT_FLAG_CASE
+            )
+            ->values();
+    }
+
+    /**
+     * Export specific exam grades to PDF
+     */
+    public function exportGradesPdf(Request $request, Exam $exam)
+    {
+        abort_if(
+            auth()->user()->role !== 'admin' && $exam->course->instructor_id !== auth()->id(),
+            403,
+            'Anda tidak memiliki akses ke ujian ini.'
+        );
+
+        $attempts = $this->gradeExportAttempts($request, $exam);
 
         $actualAttempts = $attempts->where('status', '!=', 'unattempted');
         $gradedAttempts = $attempts->where('status', 'graded');

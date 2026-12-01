@@ -250,13 +250,13 @@
             </tr>
         </thead>
         <tbody>
-            @foreach ($attempts->sortByDesc('score') as $index => $attempt)
+            @foreach ($attempts as $index => $attempt)
                 <tr>
                     <td class="text-center">{{ $index + 1 }}</td>
                     <td>{{ $attempt->is_guest ? $attempt->guest_name ?? 'Tamu' : $attempt->user->name ?? 'Tidak diketahui' }}
                     </td>
                     <td>{{ $attempt->is_guest ? $attempt->guest_email ?? '-' : $attempt->user->email ?? '-' }}</td>
-                    <td>{{ $attempt->is_guest ? '-' : ($attempt->user->schoolClass->name ?? '-') }}</td>
+                    <td>{{ $attempt->is_guest ? '-' : $attempt->user->schoolClass->name ?? '-' }}</td>
                     <td class="text-center">
                         @if (!is_null($attempt->score))
                             <strong>{{ number_format($attempt->score, 2) }}%</strong>

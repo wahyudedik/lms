@@ -141,6 +141,128 @@ class ExamAttempt extends Model
     }
 
     /**
+     * Order attempts alphabetically by the student name.
+     *
+     * Guests (user_id = null / empty users.name) fall back to guest_name so that
+     * they are interleaved with registered students instead of being dropped.
+     * The explicit select() is required after the join so that `users` columns do
+     * not overwrite the attempt attributes (and created_at stays unambiguous).
+     */
+    public function scopeOrderByStudentName($query)
+    {
+        return $query
+            ->leftJoin('users', 'users.id', '=', 'exam_attempts.user_id')
+            ->select('exam_attempts.*')
+            ->orderByRaw("LOWER(COALESCE(NULLIF(users.name, ''), exam_attempts.guest_name, '')) asc")
+            ->orderByDesc('exam_attempts.submitted_at')
+            ->orderBy('exam_attempts.id');
+    }
+
+    /**
+     * Apply the exam-results column filters shared by the results tables and
+     * the Excel/PDF exports.
+     *
+     * Supported keys (all optional, empty values are ignored):
+     *  - exam_id   : required only for filter=best (scope of the best attempt).
+     *  - name      : case-insensitive match on users.name OR guest_name.
+     *  - result    : passed | failed | pending (passed = null).
+     *  - min_score : score >= value.
+     *  - max_score : score <= value.
+     *  - from / to : submitted_at date range (inclusive days).
+     *  - class_id  : restrict to a school class of the attempt's user.
+     *  - filter    : all | best (best = highest-scoring attempt per user/guest).
+     */
+    public function scopeFilterResults($query, array $filters)
+    {
+        $name = trim((string) ($filters['name'] ?? ''));
+
+        if ($name !== '') {
+            $term = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], mb_strtolower($name)) . '%';
+
+            // Uses a subquery (instead of the users join) so the scope also works
+            // on queries that were not ordered by student name.
+            $query->where(function ($q) use ($term) {
+                $q->whereIn('exam_attempts.user_id', function ($sub) use ($term) {
+                    $sub->select('id')->from('users')->whereRaw('LOWER(name) LIKE ?', [$term]);
+                })->orWhereRaw('LOWER(exam_attempts.guest_name) LIKE ?', [$term]);
+            });
+        }
+
+        $result = $filters['result'] ?? null;
+        if (in_array($result, ['passed', 'failed', 'pending'], true)) {
+            if ($result === 'passed') {
+                $query->where('exam_attempts.passed', true);
+            } elseif ($result === 'failed') {
+                $query->where('exam_attempts.passed', false);
+            } else {
+                $query->whereNull('exam_attempts.passed');
+            }
+        }
+
+        if (isset($filters['min_score']) && is_numeric($filters['min_score'])) {
+            $query->where('exam_attempts.score', '>=', (float) $filters['min_score']);
+        }
+
+        if (isset($filters['max_score']) && is_numeric($filters['max_score'])) {
+            $query->where('exam_attempts.score', '<=', (float) $filters['max_score']);
+        }
+
+        $from = $filters['from'] ?? null;
+        $to = $filters['to'] ?? null;
+
+        if ($from && $to) {
+            $query->whereBetween('exam_attempts.submitted_at', [$from . ' 00:00:00', $to . ' 23:59:59']);
+        } elseif ($from) {
+            $query->where('exam_attempts.submitted_at', '>=', $from . ' 00:00:00');
+        } elseif ($to) {
+            $query->where('exam_attempts.submitted_at', '<=', $to . ' 23:59:59');
+        }
+
+        if (!empty($filters['class_id'])) {
+            $classId = $filters['class_id'];
+            $query->whereHas('user', fn ($q) => $q->where('users.school_class_id', $classId));
+        }
+
+        if (($filters['filter'] ?? 'all') === 'best' && !empty($filters['exam_id'])) {
+            $examId = $filters['exam_id'];
+            $classId = $filters['class_id'] ?? null;
+
+            $userBestQuery = static::where('exam_id', $examId)
+                ->where('status', '!=', 'in_progress')
+                ->whereNotNull('user_id');
+
+            if (!empty($classId)) {
+                $userBestQuery->whereHas('user', fn ($q) => $q->where('users.school_class_id', $classId));
+            }
+
+            $userBestIds = $userBestQuery
+                ->select('id', 'user_id', 'score')
+                ->get()
+                ->groupBy('user_id')
+                ->map(fn ($group) => $group->sortByDesc('score')->first()->id)
+                ->values()
+                ->toArray();
+
+            $guestBestIds = [];
+            if (empty($classId)) {
+                $guestBestIds = static::where('exam_id', $examId)
+                    ->where('status', '!=', 'in_progress')
+                    ->whereNull('user_id')
+                    ->select('id', 'guest_email', 'score')
+                    ->get()
+                    ->groupBy('guest_email')
+                    ->map(fn ($group) => $group->sortByDesc('score')->first()->id)
+                    ->values()
+                    ->toArray();
+            }
+
+            $query->whereIn('exam_attempts.id', array_merge($userBestIds, $guestBestIds));
+        }
+
+        return $query;
+    }
+
+    /**
      * Start the exam attempt
      */
     public function start(): void
