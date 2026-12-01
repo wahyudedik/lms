@@ -119,7 +119,8 @@
                                 <div>
                                     <div class="text-indigo-600 text-xs font-semibold mb-1">Rata-rata Nilai</div>
                                     <div class="text-2xl font-bold text-indigo-900">
-                                        {{ number_format($statistics['average_score'], 2) }}%</div>
+                                        {{ $statistics['average_score'] !== null ? number_format($statistics['average_score'], 2) . '%' : '-' }}
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -143,12 +144,14 @@
                         <div class="p-3 bg-green-50 rounded-lg border border-green-100">
                             <dt class="text-xs font-semibold text-green-700 mb-1">Nilai Tertinggi</dt>
                             <dd class="text-2xl font-bold text-green-900">
-                                {{ number_format($statistics['highest_score'], 2) }}%</dd>
+                                {{ $statistics['highest_score'] !== null ? number_format($statistics['highest_score'], 2) . '%' : '-' }}
+                            </dd>
                         </div>
                         <div class="p-3 bg-red-50 rounded-lg border border-red-100">
                             <dt class="text-xs font-semibold text-red-700 mb-1">Nilai Terendah</dt>
                             <dd class="text-2xl font-bold text-red-900">
-                                {{ number_format($statistics['lowest_score'], 2) }}%</dd>
+                                {{ $statistics['lowest_score'] !== null ? number_format($statistics['lowest_score'], 2) . '%' : '-' }}
+                            </dd>
                         </div>
                         <div class="p-3 bg-blue-50 rounded-lg border border-blue-100">
                             <dt class="text-xs font-semibold text-blue-700 mb-1">Nilai Minimal Kelulusan</dt>
@@ -220,7 +223,8 @@
                                 @if ($activeTab === 'unattempted')
                                     Menampilkan {{ $unattemptedUsers->total() }} siswa (diurutkan sesuai abjad)
                                 @else
-                                    Menampilkan {{ $attempts->total() }} percobaan (status selesai, diurutkan sesuai abjad)
+                                    Menampilkan {{ $attempts->total() }} percobaan (status selesai, diurutkan sesuai
+                                    abjad)
                                 @endif
                             </p>
                         </div>

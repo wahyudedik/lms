@@ -440,7 +440,10 @@ class ExamAttempt extends Model
      */
     public function finalizeGrading(): void
     {
-        $totalPointsEarned = $this->answers->sum('points_earned');
+        // Normalisasi NULL ke 0: points_earned bernilai null untuk soal non-essay
+        // (belum dinilai / tidak dijawab) sehingga sum('points_earned') akan
+        // mengabaikan baris tersebut dan menghasilkan skor yang terlalu kecil.
+        $totalPointsEarned = $this->answers->sum(fn ($answer) => (float) ($answer->points_earned ?? 0));
         $totalPointsPossible = $this->answers->sum(function ($answer) {
             return $answer->question->points;
         });

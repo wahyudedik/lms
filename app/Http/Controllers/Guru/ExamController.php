@@ -341,47 +341,10 @@ class ExamController extends Controller
             $q->whereHas('enrollments', fn($e) => $e->where('course_id', $exam->course_id)->where('status', 'active'));
         })->orderBy('name')->get();
 
-        // Use SQL aggregates instead of loading all records into memory
-        $attemptsQuery = $exam->attempts()->where('status', 'graded');
-        if ($classId) {
-            $attemptsQuery->whereHas('user', fn($q) => $q->where('school_class_id', $classId));
-        }
-
-        $completedCount = (clone $attemptsQuery)->count();
-
-        if ($completedCount > 0) {
-            $aggregates = (clone $attemptsQuery)
-                ->selectRaw('AVG(score) as avg_score, MAX(score) as max_score, MIN(score) as min_score, SUM(CASE WHEN passed = 1 THEN 1 ELSE 0 END) as passed_count')
-                ->first();
-
-            $totalAttemptsQuery = $exam->attempts();
-            if ($classId) {
-                $totalAttemptsQuery->whereHas('user', fn($q) => $q->where('school_class_id', $classId));
-            }
-
-            $statistics = [
-                'total_attempts' => $totalAttemptsQuery->count(),
-                'completed_attempts' => $completedCount,
-                'average_score' => round($aggregates->avg_score, 2),
-                'highest_score' => round($aggregates->max_score, 2),
-                'lowest_score' => round($aggregates->min_score, 2),
-                'pass_rate' => round($aggregates->passed_count / $completedCount * 100, 2),
-            ];
-        } else {
-            $totalAttemptsQuery = $exam->attempts();
-            if ($classId) {
-                $totalAttemptsQuery->whereHas('user', fn($q) => $q->where('school_class_id', $classId));
-            }
-
-            $statistics = [
-                'total_attempts' => $totalAttemptsQuery->count(),
-                'completed_attempts' => 0,
-                'average_score' => 0,
-                'highest_score' => 0,
-                'lowest_score' => 0,
-                'pass_rate' => 0,
-            ];
-        }
+        // Statistik memakai sumber data yang SAMA dengan tabel (filterResults +
+        // status != in_progress) sehingga kartu statistik selalu konsisten dengan
+        // isi tabel dan export. Attempt tanpa nilai (score NULL) diabaikan.
+        $statistics = $this->buildResultsStatistics($exam, $filters);
 
         $activeTab = $request->query('tab', 'attempts');
 
@@ -424,6 +387,53 @@ class ExamController extends Controller
         }
 
         return view('guru.exams.results', compact('exam', 'statistics', 'attempts', 'unattemptedUsers', 'activeTab', 'unattemptedCount', 'classes'));
+    }
+
+    /**
+     * Build the exam-results statistics from exactly the same data source as
+     * the results table (filterResults + status != in_progress), so the stat
+     * cards never diverge from the rows shown below them.
+     *
+     * Attempts with a NULL score (not yet graded / no score) are excluded so
+     * MIN/AVG/MAX never become NULL and silently render as 0.00. When there is
+     * no scored attempt at all, the numeric stats are null (rendered as "-").
+     *
+     * @param  array<string, mixed>  $filters
+     * @return array<string, int|float|null>
+     */
+    private function buildResultsStatistics(Exam $exam, array $filters): array
+    {
+        // Statistik mengikuti filter tabel. Catatan: filter "result=pending"
+        // menghasilkan passed NULL sehingga SUM(CASE WHEN passed = 1 ...) = 0,
+        // pass_rate = 0 (bukan NULL) sesuai kontrak view.
+        $baseQuery = fn () => $exam->attempts()
+            ->where('status', '!=', 'in_progress')
+            ->filterResults($filters + ['exam_id' => $exam->id])
+            ->whereNotNull('score');
+
+        $completedCount = $baseQuery()->count();
+
+        $aggregates = $baseQuery()
+            ->selectRaw('AVG(score) as avg_score, MAX(score) as max_score, MIN(score) as min_score, SUM(CASE WHEN passed = 1 THEN 1 ELSE 0 END) as passed_count')
+            ->first();
+
+        // Hitung total percobaan dengan filter yang sama seperti tabel (tanpa
+        // syarat score NOT NULL) agar badge "Sudah Mengerjakan" konsisten.
+        $totalAttempts = $exam->attempts()
+            ->where('status', '!=', 'in_progress')
+            ->filterResults($filters + ['exam_id' => $exam->id])
+            ->count();
+
+        return [
+            'total_attempts' => $totalAttempts,
+            'completed_attempts' => $completedCount,
+            'average_score' => $aggregates->avg_score !== null ? round((float) $aggregates->avg_score, 2) : null,
+            'highest_score' => $aggregates->max_score !== null ? round((float) $aggregates->max_score, 2) : null,
+            'lowest_score' => $aggregates->min_score !== null ? round((float) $aggregates->min_score, 2) : null,
+            'pass_rate' => $completedCount > 0
+                ? round(((float) ($aggregates->passed_count ?? 0)) / $completedCount * 100, 2)
+                : 0,
+        ];
     }
 
     /**

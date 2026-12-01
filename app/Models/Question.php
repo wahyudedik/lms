@@ -171,19 +171,44 @@ class Question extends Model
         }
 
         if ($this->type === 'mcq_single') {
-            return $userAnswer === $this->correct_answer;
-        }
+            $correct = $this->correct_answer;
 
-        if ($this->type === 'mcq_multiple') {
-            if (!is_array($userAnswer)) {
+            // Beberapa data lama menyimpan kunci single sebagai array ['A'].
+            if (is_array($correct)) {
+                $correct = $correct[array_key_first($correct)] ?? null;
+            }
+
+            $user = is_array($userAnswer)
+                ? ($userAnswer[array_key_first($userAnswer)] ?? null)
+                : $userAnswer;
+
+            if ($correct === null || $user === null) {
                 return false;
             }
 
-            sort($userAnswer);
-            $correctAnswer = is_array($this->correct_answer_multiple) ? $this->correct_answer_multiple : [];
-            sort($correctAnswer);
+            return (string) $user === (string) $correct;
+        }
 
-            return $userAnswer === $correctAnswer;
+        if ($this->type === 'mcq_multiple') {
+            // Kunci utama ada di correct_answer_multiple, namun sebagian data
+            // (termasuk form admin/guru) menyimpan kunci di correct_answer.
+            // Fallback ke correct_answer agar jawaban benar tidak dinilai salah.
+            $correct = $this->correct_answer_multiple;
+
+            if (empty($correct)) {
+                $correct = $this->correct_answer;
+            }
+
+            $correct = is_array($correct) ? $correct : (array) $correct;
+            $user = is_array($userAnswer) ? $userAnswer : (array) $userAnswer;
+
+            $normalize = static fn ($values) => collect($values)
+                ->map(static fn ($value) => strtoupper(trim((string) $value)))
+                ->sort()
+                ->values()
+                ->all();
+
+            return $normalize($user) === $normalize($correct);
         }
 
         if ($this->type === 'matching') {
