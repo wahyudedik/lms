@@ -283,25 +283,114 @@
                 </button>
             </div>
 
-            <div class="mb-6">
-                <div class="bg-blue-50 border-l-4 border-blue-500 p-4 mb-4">
+            <div class="mb-6 space-y-3">
+                {{-- P0-4: semantik import yang jelas (tidak ada upsert) --}}
+                <div class="bg-amber-50 border-l-4 border-amber-500 p-4">
+                    <div class="flex">
+                        <div class="flex-shrink-0">
+                            <i class="fas fa-triangle-exclamation text-amber-500"></i>
+                        </div>
+                        <div class="ml-3">
+                            <p class="text-sm text-amber-800">
+                                <strong>{{ __('Cara kerja import:') }}</strong>
+                                {{ __('Import akan MENAMBAH soal baru ke bank. Import ulang file yang sama akan membuat DUPLIKAT. Tidak ada penimpaan otomatis.') }}
+                            </p>
+                        </div>
+                    </div>
+                </div>
+
+                {{-- P1-2: peringatan hapus baris contoh --}}
+                <div class="bg-red-50 border-l-4 border-red-500 p-4">
+                    <div class="flex">
+                        <div class="flex-shrink-0">
+                            <i class="fas fa-trash-can text-red-500"></i>
+                        </div>
+                        <div class="ml-3">
+                            <p class="text-sm text-red-700">
+                                <strong>{{ __('Penting:') }}</strong>
+                                {{ __('Template berisi baris CONTOH. HAPUS semua baris contoh sebelum mengisi data Anda, agar contoh tidak ikut terimport.') }}
+                            </p>
+                        </div>
+                    </div>
+                </div>
+
+                {{-- P1-1: panduan faktual dengan chip kolom/nilai --}}
+                <div class="bg-blue-50 border-l-4 border-blue-500 p-4">
                     <div class="flex">
                         <div class="flex-shrink-0">
                             <i class="fas fa-info-circle text-blue-500"></i>
                         </div>
-                        <div class="ml-3">
-                            <p class="text-sm text-blue-700">
-                                <strong>Import Guidelines:</strong>
-                            </p>
-                            <ul class="list-disc list-inside text-sm text-blue-700 mt-2">
-                                <li>Download the template below to see the required format</li>
-                                <li>Supported file types: .xlsx, .xls, .csv (Max 10MB)</li>
-                                <li>Required fields: type, difficulty, question_text</li>
-                                <li>Options & answers must be valid JSON format</li>
-                                <li>Categories will be auto-created if they don't exist</li>
+                        <div class="ml-3 text-sm text-blue-800 space-y-3">
+                            <p><strong>{{ __('Panduan format file:') }}</strong></p>
+
+                            <div>
+                                <span class="font-semibold">{{ __('Kolom WAJIB:') }}</span>
+                                <span class="inline-flex gap-1 flex-wrap mt-1">
+                                    @foreach (['type', 'difficulty', 'question_text', 'default_points'] as $col)
+                                        <span
+                                            class="inline-block px-2 py-0.5 bg-red-100 text-red-700 rounded font-mono text-xs">{{ $col }}</span>
+                                    @endforeach
+                                </span>
+                            </div>
+
+                            <div>
+                                <span class="font-semibold">{{ __('Kolom OPSIONAL:') }}</span>
+                                <span class="inline-flex gap-1 flex-wrap mt-1">
+                                    @foreach (['category', 'option_a', 'option_b', 'option_c', 'option_d', 'option_e', 'option_f', 'correct_answer', 'correct_answers', 'pair1_left', 'pair1_right', 'pair2_left', 'pair2_right', 'pair3_left', 'pair3_right', 'explanation', 'tags', 'image_url', 'is_active', 'is_verified'] as $col)
+                                        <span
+                                            class="inline-block px-2 py-0.5 bg-gray-100 text-gray-700 rounded font-mono text-xs">{{ $col }}</span>
+                                    @endforeach
+                                </span>
+                            </div>
+
+                            <div>
+                                <span class="font-semibold">{{ __('Nilai valid:') }}</span>
+                                <span class="inline-flex gap-1 flex-wrap mt-1">
+                                    <span
+                                        class="inline-block px-2 py-0.5 bg-purple-100 text-purple-700 rounded font-mono text-xs">type
+                                        = mcq_single | mcq_multiple | matching | essay</span>
+                                    <span
+                                        class="inline-block px-2 py-0.5 bg-blue-100 text-blue-700 rounded font-mono text-xs">difficulty
+                                        = easy | medium | hard</span>
+                                    <span
+                                        class="inline-block px-2 py-0.5 bg-green-100 text-green-700 rounded font-mono text-xs">is_active
+                                        / is_verified = yes | no (atau 1/0)</span>
+                                </span>
+                            </div>
+
+                            <ul class="list-disc list-inside space-y-1">
+                                <li>{{ __('mcq_single: isi correct_answer dengan satu huruf opsi (mis. A).') }}</li>
+                                <li>{{ __('mcq_multiple: isi correct_answers dengan huruf dipisah koma (mis. A,B,C).') }}
+                                </li>
+                                <li>{{ __('matching: isi pair1_left / pair1_right, pair2_left / pair2_right, dst (minimal 2 pasangan).') }}
+                                </li>
+                                <li>{{ __('essay: tidak perlu jawaban benar.') }}</li>
+                                <li>{{ __('Format file: .xlsx, .xls, .csv (maks. 10MB).') }}</li>
                             </ul>
                         </div>
                     </div>
+                </div>
+
+                {{-- P1-3: kategori yang sudah ada --}}
+                <div class="bg-white border border-gray-200 rounded-lg p-4">
+                    <p class="text-sm font-semibold text-gray-800 mb-2">
+                        <i class="fas fa-tags text-gray-500 mr-1"></i>
+                        {{ __('Kategori yang sudah ada:') }}
+                    </p>
+                    @if ($categoryNames->isNotEmpty())
+                        <div class="flex flex-wrap gap-1 max-h-32 overflow-y-auto">
+                            @foreach ($categoryNames as $categoryName)
+                                <span
+                                    class="inline-block px-2 py-0.5 bg-white border border-blue-300 text-blue-800 rounded font-mono text-xs">{{ $categoryName }}</span>
+                            @endforeach
+                        </div>
+                    @else
+                        <p class="text-xs text-gray-500">{{ __('Belum ada kategori.') }}</p>
+                    @endif
+                    <p class="text-xs text-gray-500 mt-2">
+                        <i class="fas fa-circle-info mr-1"></i>
+                        {{ __('Kategori yang tidak ada akan dibuat otomatis.') }}
+                    </p>
                 </div>
 
                 <div class="mb-4">
@@ -334,6 +423,11 @@
                     <p class="text-xs text-gray-500 mt-1">
                         {{ __('Accepted formats: Excel (.xlsx, .xls) or CSV (.csv)') }}
                     </p>
+                    @error('file')
+                        <p class="text-red-500 text-xs mt-1">
+                            <i class="fas fa-exclamation-circle mr-1"></i>{{ $message }}
+                        </p>
+                    @enderror
                 </div>
 
                 <div id="importPreview" class="hidden mb-4 p-4 bg-gray-50 rounded-lg">
@@ -361,9 +455,10 @@
                         class="px-6 py-2 bg-gray-500 text-white rounded-lg hover:bg-gray-600 transition">
                         <i class="fas fa-times mr-2"></i>{{ __('Cancel') }}
                     </button>
-                    <button type="submit"
-                        class="px-6 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition">
-                        <i class="fas fa-upload mr-2"></i>{{ __('Import Questions') }}
+                    <button type="submit" id="importSubmitBtn"
+                        class="inline-flex items-center px-6 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition disabled:opacity-60 disabled:cursor-not-allowed">
+                        <i class="fas fa-upload mr-2" id="importSubmitIcon"></i>
+                        <span id="importSubmitLabel">{{ __('Import Questions') }}</span>
                     </button>
                 </div>
             </form>
@@ -410,12 +505,12 @@
                     fileSize.textContent = `(${(file.size / 1024).toFixed(2)} KB)`;
                     preview.classList.remove('hidden');
 
-                    // Show validation loading
+                    // Pre-check (dry-run) — tidak menyimpan data
                     validationResult.innerHTML = `
                         <div class="bg-blue-50 border-l-4 border-blue-500 p-4">
                             <div class="flex items-center">
                                 <i class="fas fa-spinner fa-spin text-blue-500 mr-3"></i>
-                                <p class="text-sm text-blue-700">Validating file...</p>
+                                <p class="text-sm text-blue-700">Pre-check (tidak menyimpan)...</p>
                             </div>
                         </div>
                     `;
@@ -438,12 +533,14 @@
 
                         if (result.success) {
                             const validation = result.validation;
-                            const successRate = (validation.valid_rows / validation.total_rows * 100).toFixed(1);
+                            const successRate = validation.total_rows > 0 ?
+                                (validation.valid_rows / validation.total_rows * 100).toFixed(1) :
+                                '0.0';
 
                             validationResult.innerHTML = `
                                 <div class="bg-green-50 border-l-4 border-green-500 p-4">
                                     <h4 class="text-sm font-semibold text-green-800 mb-2">
-                                        <i class="fas fa-check-circle mr-2"></i>Validation Successful
+                                        <i class="fas fa-check-circle mr-2"></i>Pre-check Selesai (Data Belum Disimpan)
                                     </h4>
                                     <div class="grid grid-cols-3 gap-4 text-sm text-green-700">
                                         <div>
@@ -462,15 +559,20 @@
                                         </div>
                                         <p class="text-xs text-green-600 mt-1">${successRate}% valid</p>
                                     </div>
+                                    <p class="mt-3 text-xs font-semibold text-blue-800 bg-blue-100 rounded p-2">
+                                        <i class="fas fa-circle-info mr-1"></i>
+                                        Pre-check selesai: ${validation.valid_rows} baris valid, ${validation.invalid_rows} baris bermasalah.
+                                        Data BELUM disimpan — klik "Import Questions" untuk menyimpan.
+                                    </p>
                                     ${validation.errors.length > 0 ? `
-                                                        <div class="mt-3">
-                                                            <p class="text-xs font-semibold text-red-700 mb-1">Errors:</p>
-                                                            <ul class="text-xs text-red-600 list-disc list-inside max-h-32 overflow-y-auto">
-                                                                ${validation.errors.slice(0, 5).map(err => `<li>${err}</li>`).join('')}
-                                                                ${validation.errors.length > 5 ? `<li>... and ${validation.errors.length - 5} more</li>` : ''}
-                                                            </ul>
-                                                        </div>
-                                                    ` : ''}
+                                                                                <div class="mt-3">
+                                                                                    <p class="text-xs font-semibold text-red-700 mb-1">Errors:</p>
+                                                                                    <ul class="text-xs text-red-600 list-disc list-inside max-h-32 overflow-y-auto">
+                                                                                        ${validation.errors.slice(0, 5).map(err => `<li>${err}</li>`).join('')}
+                                                                                        ${validation.errors.length > 5 ? `<li>... dan ${validation.errors.length - 5} lainnya</li>` : ''}
+                                                                                    </ul>
+                                                                                </div>
+                                                                            ` : ''}
                                 </div>
                             `;
                         } else {
@@ -487,7 +589,7 @@
                             <div class="bg-yellow-50 border-l-4 border-yellow-500 p-4">
                                 <p class="text-sm text-yellow-700">
                                     <i class="fas fa-exclamation-triangle mr-2"></i>
-                                    Validation skipped. You can still proceed with import.
+                                    Pre-check dilewati (file tidak terbaca). Anda tetap bisa melanjutkan import.
                                 </p>
                             </div>
                         `;
@@ -499,6 +601,50 @@
             document.getElementById('importModal').addEventListener('click', function(e) {
                 if (e.target === this) {
                     closeImportModal();
+                }
+            });
+
+            // P1-6: spinner + disable tombol saat submit import
+            document.getElementById('importForm').addEventListener('submit', function(e) {
+                const fileInput = document.getElementById('importFile');
+                const submitBtn = document.getElementById('importSubmitBtn');
+                const submitIcon = document.getElementById('importSubmitIcon');
+                const submitLabel = document.getElementById('importSubmitLabel');
+
+                if (!fileInput.files || fileInput.files.length === 0) {
+                    e.preventDefault();
+                    if (typeof Swal !== 'undefined') {
+                        Swal.fire({
+                            icon: 'error',
+                            title: 'File belum dipilih',
+                            text: 'Pilih file Excel/CSV terlebih dahulu.',
+                        });
+                    }
+                    return;
+                }
+
+                if (submitBtn) {
+                    submitBtn.disabled = true;
+                    submitBtn.classList.add('opacity-60', 'cursor-not-allowed');
+                }
+                if (submitIcon) {
+                    submitIcon.classList.remove('fa-upload');
+                    submitIcon.classList.add('fa-spinner', 'fa-spin');
+                }
+                if (submitLabel) {
+                    submitLabel.textContent = 'Mengimport...';
+                }
+
+                if (typeof Swal !== 'undefined') {
+                    Swal.fire({
+                        title: 'Mengimport...',
+                        text: 'Mohon tunggu, file sedang diproses.',
+                        allowOutsideClick: false,
+                        showConfirmButton: false,
+                        willOpen: () => {
+                            Swal.showLoading();
+                        }
+                    });
                 }
             });
         </script>

@@ -153,18 +153,32 @@ class QuestionBankImportHistory extends Model
     }
 
     /**
-     * Mark import as completed
+     * Mark import as completed.
+     *
+     * Mengisi juga `total_rows` agar halaman riwayat menampilkan
+     * "Total Rows" dan "Success Rate" yang benar (sebelumnya selalu 0).
      */
     public function markAsCompleted($stats)
     {
+        $imported = (int) ($stats['imported'] ?? 0);
+        $skipped = (int) ($stats['skipped'] ?? 0);
+        $errors = $stats['errors'] ?? [];
+
+        // total_rows = jumlah baris data yang diproses (valid + bermasalah).
+        // Fallback ke imported + skipped bila import lama tidak mengirim 'total'.
+        $totalRows = isset($stats['total'])
+            ? (int) $stats['total']
+            : $imported + $skipped;
+
         $this->update([
             'status' => 'completed',
-            'imported_count' => $stats['imported'],
-            'skipped_count' => $stats['skipped'],
-            'error_count' => count($stats['errors']),
-            'errors' => $stats['errors'],
+            'total_rows' => $totalRows,
+            'imported_count' => $imported,
+            'skipped_count' => $skipped,
+            'error_count' => count($errors),
+            'errors' => $errors,
             'completed_at' => now(),
-            'processing_time' => now()->diffInSeconds($this->started_at),
+            'processing_time' => $this->started_at ? now()->diffInSeconds($this->started_at) : 0,
         ]);
     }
 

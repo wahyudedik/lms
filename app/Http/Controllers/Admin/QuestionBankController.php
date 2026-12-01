@@ -69,7 +69,11 @@ class QuestionBankController extends Controller
         $questions = $query->paginate(20)->withQueryString();
         $categories = QuestionBankCategory::active()->orderBy('name')->get();
 
-        return view('admin.question-bank.index', compact('questions', 'categories'));
+        // Daftar nama kategori (semua status) untuk panduan di modal import,
+        // agar user tahu kategori mana yang sudah ada dan akan dipakai ulang.
+        $categoryNames = QuestionBankCategory::orderBy('name')->pluck('name');
+
+        return view('admin.question-bank.index', compact('questions', 'categories', 'categoryNames'));
     }
 
     /**
@@ -561,27 +565,27 @@ class QuestionBankController extends Controller
     }
 
     /**
-     * Download import template
+     * Download import template.
+     *
+     * Untuk CSV, skema kolom diambil langsung dari QuestionBankTemplateExport::COLUMNS
+     * agar CSV dan XLSX SELALU identik (23 kolom, termasuk pair1_left..pair3_right).
      */
     public function downloadTemplate(Request $request)
     {
         $format = strtolower($request->get('format', 'excel'));
+        $export = new QuestionBankTemplateExport();
 
         if ($format === 'excel' || $format === 'xlsx') {
-            return Excel::download(new QuestionBankTemplateExport(), 'question-bank-import-template.xlsx');
+            return Excel::download($export, 'question-bank-import-template.xlsx');
         }
 
-        $headers = [
-            ['type', 'difficulty', 'question_text', 'category', 'option_a', 'option_b', 'option_c', 'option_d', 'option_e', 'correct_answer', 'correct_answers', 'default_points', 'explanation', 'tags', 'image_url', 'is_active', 'is_verified'],
-            ['mcq_single', 'easy', 'What is 2+2?', 'Mathematics', '1', '2', '3', '4', '', '4', '', '1', 'Simple addition', 'math, basic', '', 'yes', 'yes'],
-            ['mcq_multiple', 'medium', 'Select prime numbers', 'Mathematics', '1', '2', '3', '4', '5', '', '2,3,5', '2', 'Prime numbers are divisible by 1 and themselves', 'math, prime', '', 'yes', 'no'],
-            ['essay', 'hard', 'Explain photosynthesis', 'Biology', '', '', '', '', '', '', '', '5', 'Process by which plants make food', 'biology, science', '', 'yes', 'yes'],
-        ];
+        // Baris pertama = headings, sisanya = baris contoh dari export yang sama.
+        $rows = array_merge([$export->headings()], $export->array());
 
         $filename = 'question-bank-import-template.csv';
         $handle = fopen('php://temp', 'r+');
 
-        foreach ($headers as $row) {
+        foreach ($rows as $row) {
             fputcsv($handle, $row);
         }
 
@@ -596,7 +600,12 @@ class QuestionBankController extends Controller
     }
 
     /**
-     * Validate import file before actual import
+     * Pre-check (dry-run) import file sebelum import asli.
+     *
+     * PENTING: method ini TIDAK menulis apa pun ke database — tidak membuat soal
+     * maupun kategori dan tidak membuat record riwayat import. Sebelumnya method
+     * ini menjalankan import sungguhan sehingga data menjadi GANDA ketika user
+     * kemudian menekan tombol Import.
      */
     public function validateImport(Request $request)
     {
@@ -606,24 +615,33 @@ class QuestionBankController extends Controller
 
         try {
             $import = new QuestionBankImport();
+            $import->dryRun = true;
             Excel::import($import, $request->file('file'));
 
             $stats = $import->getStats();
 
+            $validRows = $stats['imported'];
+            $invalidRows = $stats['skipped'];
+
             return response()->json([
                 'success' => true,
+                'dry_run' => true,
                 'validation' => [
-                    'total_rows' => $stats['imported'] + $stats['skipped'],
-                    'valid_rows' => $stats['imported'],
-                    'invalid_rows' => $stats['skipped'],
+                    'total_rows' => $stats['total'] ?? ($validRows + $invalidRows),
+                    'valid_rows' => $validRows,
+                    'invalid_rows' => $invalidRows,
                     'errors' => $stats['errors'],
                 ],
-                'message' => 'Validation completed successfully',
+                'message' => sprintf(
+                    'Pre-check selesai: %d baris valid, %d baris bermasalah. Data BELUM disimpan — klik "Import Questions" untuk menyimpan.',
+                    $validRows,
+                    $invalidRows
+                ),
             ]);
         } catch (\Exception $e) {
             return response()->json([
                 'success' => false,
-                'message' => 'Validation failed: ' . $e->getMessage(),
+                'message' => 'Pre-check gagal: ' . $e->getMessage(),
             ], 422);
         }
     }
