@@ -12,9 +12,14 @@
 @section('message', 'Aktivitas Terlalu Cepat')
 
 @section('description')
-    Maaf, sistem menerima terlalu banyak permintaan dari perangkat Anda dalam waktu singkat (rate limit). Silakan tunggu beberapa menit sebelum mencoba mengakses kembali.
+    Maaf, sistem menerima terlalu banyak permintaan dari perangkat Anda dalam waktu singkat (rate limit). Silakan tunggu
+    beberapa menit sebelum mencoba mengakses kembali.
 @endsection
 
 @section('action')
-    <!-- Home button is sufficient -->
+    <a href="{{ route('login') }}"
+        class="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 bg-blue-600 text-white font-semibold rounded-xl hover:bg-blue-700 shadow-sm transition-all duration-150 text-sm">
+        <i class="fas fa-sign-in-alt"></i>
+        Kembali ke Login
+    </a>
 @endsection

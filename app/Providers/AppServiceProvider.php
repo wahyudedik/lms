@@ -36,11 +36,16 @@ use App\Policies\QuestionPolicy;
 use App\Policies\SchoolClassPolicy;
 use App\Services\MentionParser;
 use DateTimeZone;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Support\Str;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -60,6 +65,7 @@ class AppServiceProvider extends ServiceProvider
         $this->applyRuntimePreferences();
         $this->ensureValidTimezone();
         $this->registerBladeDirectives();
+        $this->configureRateLimiters();
 
         // Register model observers
         Enrollment::observe(EnrollmentObserver::class);
@@ -197,5 +203,74 @@ class AppServiceProvider extends ServiceProvider
         \Illuminate\Support\Facades\Blade::directive('roleRoute', function ($expression) {
             return "<?php echo route(auth()->user()->getRolePrefix() . '.' . {$expression}); ?>";
         });
+    }
+
+    /**
+     * Register the named rate limiters used by the application.
+     *
+     * The "login" limiter replaces the old `throttle:10,1` middleware on
+     * POST /login, which used a single host|ip bucket that was never reset
+     * on a successful login (a lab full of students behind one NAT/proxy
+     * would exhaust the quota in seconds -> HTTP 429). Instead we enforce:
+     *
+     *  - 5 attempts / minute per email + IP (per student account)
+     *  - 30 failed attempts / minute per IP (anti brute-force)
+     *
+     * The per-IP limit deliberately only counts FAILED logins (`after`): a
+     * lab of 60 computers that share one public IP (NAT/proxy) must be able
+     * to log in at the same time without tripping the limiter, while a real
+     * brute-force burst still gets throttled.
+     *
+     * Both limits answer with a friendly redirect (withErrors) instead of
+     * aborting with a 429 error page.
+     */
+    protected function configureRateLimiters(): void
+    {
+        RateLimiter::for('login', function (Request $request): array {
+            $email = Str::lower((string) $request->input('email'));
+
+            return [
+                Limit::perMinute(5)
+                    ->by($email . '|' . $request->ip())
+                    ->response(fn (Request $request, array $headers = []) => $this->loginThrottleResponse($request, $headers)),
+                Limit::perMinute(30)
+                    ->by((string) $request->ip())
+                    ->after(fn ($response) => $this->isFailedLoginResponse($response))
+                    ->response(fn (Request $request, array $headers = []) => $this->loginThrottleResponse($request, $headers)),
+            ];
+        });
+    }
+
+    /**
+     * Determine whether the given response represents a failed login attempt.
+     */
+    protected function isFailedLoginResponse($response): bool
+    {
+        if (! $response instanceof RedirectResponse) {
+            return false;
+        }
+
+        $session = $response->getSession();
+
+        return $session !== null && $session->has('errors');
+    }
+
+    /**
+     * Build the friendly "too many attempts" response for the login limiter.
+     */
+    protected function loginThrottleResponse(Request $request, array $headers = []): RedirectResponse
+    {
+        $seconds = max(1, (int) ($headers['Retry-After'] ?? 60));
+        $minutes = max(1, (int) ceil($seconds / 60));
+
+        return redirect()
+            ->route('login')
+            ->withInput($request->only('email'))
+            ->withErrors([
+                'email' => __('auth.throttle', [
+                    'seconds' => $seconds,
+                    'minutes' => $minutes,
+                ]),
+            ]);
     }
 }

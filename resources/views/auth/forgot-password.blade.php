@@ -9,9 +9,6 @@
         <p class="text-gray-600">Tidak masalah. Masukkan email Anda dan kami akan mengirimkan link reset password.</p>
     </div>
 
-    <!-- Session Status -->
-    <x-auth-session-status class="mb-4" :status="session('status')" />
-
     <form method="POST" action="{{ route('password.email') }}" class="space-y-6">
         @csrf
 

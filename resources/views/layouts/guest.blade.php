@@ -31,6 +31,30 @@
 
         <div class="w-full sm:max-w-md bg-white shadow-md rounded-lg overflow-hidden border border-gray-200">
             <div class="px-8 py-8 sm:px-10">
+                {{-- Flash messages shared by every guest page (login, register, ...) --}}
+                @if (session('error'))
+                    <div
+                        class="mb-4 flex items-start gap-2 px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm">
+                        <i class="fas fa-exclamation-circle mt-0.5"></i>
+                        <span>{{ session('error') }}</span>
+                    </div>
+                @endif
+
+                @php
+                    // Some pages use session('status') as a machine-readable code
+                    // (e.g. "verification-link-sent") and render their own block.
+                    // Only surface plain human-readable status messages here.
+                    $guestStatus = session('status');
+                @endphp
+
+                @if (is_string($guestStatus) && $guestStatus !== '' && $guestStatus !== 'verification-link-sent')
+                    <div
+                        class="mb-4 flex items-start gap-2 px-4 py-3 rounded-lg bg-green-50 border border-green-200 text-green-700 text-sm">
+                        <i class="fas fa-check-circle mt-0.5"></i>
+                        <span>{{ $guestStatus }}</span>
+                    </div>
+                @endif
+
                 {{ $slot }}
             </div>
         </div>

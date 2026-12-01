@@ -11,10 +11,38 @@
         <p class="text-gray-600">Masuk ke akun Anda untuk melanjutkan</p>
     </div>
 
-    <!-- Session Status -->
-    <x-auth-session-status class="mb-4" :status="session('status')" />
+    @php
+        // Only show a countdown when the message really is a throttle message
+        // (we never guess): look for "detik"/"menit" (id) or "second"/"minute" (en)
+        // and use the first number in the message as the remaining seconds.
+        $throttleMessage = (string) $errors->first('email');
+        $isThrottled =
+            $throttleMessage !== '' && preg_match('/detik|menit|seconds?|minutes?/i', $throttleMessage) === 1;
+        $throttleSeconds = 60;
 
-    <form method="POST" action="{{ route('login') }}" class="space-y-5">
+        if ($isThrottled && preg_match('/(\d+)/', $throttleMessage, $throttleMatches) === 1) {
+            $throttleSeconds = max(1, (int) $throttleMatches[1]);
+        }
+    @endphp
+
+    <form method="POST" action="{{ route('login') }}" class="space-y-5" x-data="{
+        throttled: {{ $isThrottled ? 'true' : 'false' }},
+        remaining: {{ (int) $throttleSeconds }},
+        init() {
+            if (!this.throttled) {
+                return;
+            }
+    
+            const timer = setInterval(() => {
+                this.remaining -= 1;
+    
+                if (this.remaining <= 0) {
+                    clearInterval(timer);
+                    this.throttled = false;
+                }
+            }, 1000);
+        }
+    }">
         @csrf
 
         <!-- Email Address -->
@@ -35,6 +63,9 @@
                 <p class="mt-1 text-sm text-red-600">
                     <i class="fas fa-exclamation-circle"></i>
                     {{ $message }}
+                    <template x-if="throttled">
+                        <span class="block mt-1 font-semibold" x-text="'Coba lagi dalam ' + remaining + 's'"></span>
+                    </template>
                 </p>
             @enderror
         </div>
@@ -81,10 +112,12 @@
 
         <!-- Login Button -->
         <div>
-            <button type="submit"
+            <button type="submit" x-bind:disabled="throttled"
+                x-bind:class="throttled ? 'opacity-60 cursor-not-allowed' : ''"
                 class="w-full inline-flex items-center justify-center gap-2 px-6 py-3 bg-blue-600 text-white rounded-lg shadow-sm hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 transition-colors font-medium">
                 <i class="fas fa-sign-in-alt"></i>
-                <span>Masuk</span>
+                <span x-show="!throttled">Masuk</span>
+                <span x-show="throttled" x-cloak x-text="'Coba lagi dalam ' + remaining + 's'"></span>
             </button>
         </div>
 
