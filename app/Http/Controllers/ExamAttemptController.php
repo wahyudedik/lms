@@ -6,6 +6,7 @@ use App\Http\Controllers\Concerns\NormalizesExamAnswers;
 use App\Models\Answer;
 use App\Models\Exam;
 use App\Models\ExamAttempt;
+use App\Models\Setting;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -50,12 +51,18 @@ class ExamAttemptController extends Controller
             // Lock the rows to prevent race condition
             $inProgressAttempt = ExamAttempt::where('exam_id', $exam->id)
                 ->where('user_id', auth()->id())
-                ->where('status', 'in_progress')
+                ->whereIn('status', ['in_progress', 'paused'])
                 ->lockForUpdate()
                 ->first();
 
             if ($inProgressAttempt) {
                 $prefix = auth()->user()->getRolePrefix();
+
+                // Attempt yang dijeda tidak boleh dibuka ulang lewat take().
+                if ($inProgressAttempt->isPaused()) {
+                    return redirect()->route("{$prefix}.exams.blocked", $inProgressAttempt);
+                }
+
                 return redirect()->route("{$prefix}.exams.take", $inProgressAttempt);
             }
 
@@ -82,9 +89,15 @@ class ExamAttemptController extends Controller
             abort(403, 'Unauthorized action.');
         }
 
+        $prefix = auth()->user()->getRolePrefix();
+
+        // OPSI C: attempt yang dijeda TIDAK boleh dibuka di halaman ujian.
+        if ($attempt->isPaused()) {
+            return redirect()->route("{$prefix}.exams.blocked", $attempt);
+        }
+
         // Check if attempt is still in progress
         if ($attempt->status !== 'in_progress') {
-            $prefix = auth()->user()->getRolePrefix();
             return redirect()->route("{$prefix}.exams.review-attempt", $attempt);
         }
 
@@ -93,7 +106,6 @@ class ExamAttemptController extends Controller
         // waktu benar-benar habis (bukan karena status anomali / bukan in_progress).
         if ($attempt->hasTimeExpired()) {
             $attempt->submit();
-            $prefix = auth()->user()->getRolePrefix();
             return redirect()
                 ->route("{$prefix}.exams.review-attempt", $attempt)
                 ->with('info', 'Time is up! Your exam has been automatically submitted.');
@@ -103,7 +115,51 @@ class ExamAttemptController extends Controller
         $questions = $attempt->getOrderedQuestions();
         $answers = $attempt->answers()->with('question')->get();
 
-        return view('siswa.exams.take', compact('attempt', 'exam', 'questions', 'answers'));
+        // OPSI C: state awal anti-cheat untuk banner peringatan di halaman ujian.
+        // Nilai threshold memakai satu sumber kebenaran (effectiveThreshold).
+        $antiCheatCounters = [
+            'tab_switch' => [
+                'label' => 'Perpindahan tab',
+                'count' => (int) $attempt->tab_switches,
+                'threshold' => $attempt->effectiveThreshold('tab_switch'),
+                'action' => 'pause_block',
+            ],
+            'window_blur' => [
+                'label' => 'Keluar jendela ujian',
+                'count' => (int) $attempt->window_blurs,
+                'threshold' => $attempt->effectiveThreshold('window_blur'),
+                'action' => 'pause_block',
+            ],
+            'multiple_screen' => [
+                'label' => 'Layar ganda terdeteksi',
+                'count' => (int) $attempt->multiple_screen_detections,
+                'threshold' => $attempt->effectiveThreshold('multiple_screen'),
+                'action' => 'pause_block',
+            ],
+            'inactivity' => [
+                'label' => 'Tidak ada aktivitas',
+                'count' => (int) $attempt->inactivity_triggers,
+                'threshold' => $attempt->effectiveThreshold('inactivity'),
+                'action' => 'pause_block',
+            ],
+            'fullscreen_exit' => [
+                'label' => 'Keluar mode layar penuh',
+                'count' => (int) $attempt->fullscreen_exits,
+                'threshold' => $attempt->effectiveThreshold('fullscreen_exit'),
+                'action' => 'warning',
+            ],
+            'key_block' => [
+                'label' => 'Shortcut/copy diblokir',
+                'count' => (int) $attempt->key_blocks,
+                'threshold' => $attempt->effectiveThreshold('key_block'),
+                'action' => 'warning',
+            ],
+        ];
+
+        return view(
+            'siswa.exams.take',
+            compact('attempt', 'exam', 'questions', 'answers', 'antiCheatCounters')
+        );
     }
 
     /**
@@ -114,6 +170,18 @@ class ExamAttemptController extends Controller
         // Check if attempt belongs to this user
         if ($attempt->user_id !== auth()->id()) {
             return response()->json(['success' => false, 'message' => 'Unauthorized'], 403);
+        }
+
+        // OPSI C: attempt dijeda → tolak penyimpanan jawaban (423 Locked).
+        if ($attempt->isPaused()) {
+            $prefix = auth()->user()->getRolePrefix();
+
+            return response()->json([
+                'success' => false,
+                'paused' => true,
+                'message' => 'Ujian sedang dijeda.',
+                'blocked_url' => route("{$prefix}.exams.blocked", $attempt),
+            ], 423);
         }
 
         // Check if attempt is still in progress
@@ -202,6 +270,22 @@ class ExamAttemptController extends Controller
             abort(403, 'Unauthorized action.');
         }
 
+        $prefix = auth()->user()->getRolePrefix();
+
+        // OPSI C: submit manual tidak boleh membajak attempt yang sedang dijeda.
+        if ($attempt->isPaused()) {
+            if (request()->expectsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'paused' => true,
+                    'message' => 'Ujian sedang dijeda. Hubungi guru/admin.',
+                    'blocked_url' => route("{$prefix}.exams.blocked", $attempt),
+                ], 423);
+            }
+
+            return back()->with('error', 'Ujian sedang dijeda karena pelanggaran. Hubungi guru/admin.');
+        }
+
         // ✅ FIX BUG #8: Atomic update to prevent double submission
         $updated = ExamAttempt::where('id', $attempt->id)
             ->where('status', 'in_progress')
@@ -212,7 +296,6 @@ class ExamAttemptController extends Controller
 
         if (!$updated) {
             // Already submitted or not in progress
-            $prefix = auth()->user()->getRolePrefix();
             return redirect()->route("{$prefix}.exams.review-attempt", $attempt)
                 ->with('info', 'Exam has already been submitted.');
         }
@@ -220,9 +303,12 @@ class ExamAttemptController extends Controller
         // Reload and auto-grade
         $attempt->refresh();
 
-        // Calculate time spent
+        // Calculate time spent (dikurangi total waktu jeda anti-cheat)
         if ($attempt->started_at) {
-            $attempt->time_spent = $attempt->started_at->diffInSeconds($attempt->submitted_at);
+            $attempt->time_spent = max(
+                0,
+                $attempt->started_at->diffInSeconds($attempt->submitted_at) - (int) $attempt->paused_seconds
+            );
             $attempt->save();
         }
 
@@ -232,10 +318,56 @@ class ExamAttemptController extends Controller
 
         $attempt->autoGrade();
 
-        $prefix = auth()->user()->getRolePrefix();
         return redirect()
             ->route("{$prefix}.exams.review-attempt", $attempt)
             ->with('success', 'Ujian berhasil dikumpulkan!');
+    }
+
+    /**
+     * Halaman "Ujian Dijeda" — dipakai saat attempt dipause karena pelanggaran.
+     */
+    public function blocked(ExamAttempt $attempt)
+    {
+        abort_unless($attempt->user_id === auth()->id(), 403);
+
+        $prefix = auth()->user()->getRolePrefix();
+
+        if (! $attempt->isPaused()) {
+            return redirect()->route("{$prefix}.exams.take", $attempt);
+        }
+
+        $incident = $attempt->blockedIncident;
+
+        return view('siswa.exams.blocked', compact('attempt', 'incident'));
+    }
+
+    /**
+     * Lanjutkan sendiri attempt yang dijeda (default: MATI).
+     *
+     * Hanya berjalan bila setting `anti_cheat_self_resume` aktif dan akun
+     * tidak sedang diblokir. Default kebijakan: resume harus dilakukan admin.
+     */
+    public function resume(ExamAttempt $attempt)
+    {
+        abort_unless($attempt->user_id === auth()->id(), 403);
+
+        $user = auth()->user();
+        $prefix = $user->getRolePrefix();
+
+        $selfResumeEnabled = filter_var(
+            Setting::get('anti_cheat_self_resume', false),
+            FILTER_VALIDATE_BOOLEAN
+        );
+
+        if (! $selfResumeEnabled || $user->is_login_blocked || ! $attempt->isPaused()) {
+            return redirect()->route("{$prefix}.exams.blocked", $attempt)
+                ->with('error', 'Ujian hanya dapat dilanjutkan oleh guru/admin.');
+        }
+
+        $attempt->resumeFromPause($user, 'Self-resume');
+
+        return redirect()->route("{$prefix}.exams.take", $attempt)
+            ->with('success', 'Ujian dilanjutkan dengan sisa waktu terkunci.');
     }
 
     /**
@@ -243,32 +375,7 @@ class ExamAttemptController extends Controller
      */
     public function trackTabSwitch(Request $request, ExamAttempt $attempt)
     {
-        // Check if attempt belongs to this user
-        if ($attempt->user_id !== auth()->id()) {
-            return response()->json(['success' => false], 403);
-        }
-
-        // Check if attempt is still in progress
-        if ($attempt->status !== 'in_progress') {
-            return response()->json(['success' => false], 400);
-        }
-
-        $autoSubmitted = $attempt->recordTabSwitch();
-
-        // Check if attempt was auto-submitted due to max violations
-        if ($autoSubmitted || $attempt->fresh()->status !== 'in_progress') {
-            return response()->json([
-                'success' => true,
-                'autoSubmitted' => true,
-                'message' => 'Maximum tab switches exceeded. Exam auto-submitted.',
-            ]);
-        }
-
-        return response()->json([
-            'success' => true,
-            'tabSwitches' => $attempt->tab_switches,
-            'maxTabSwitches' => $attempt->exam->max_tab_switches,
-        ]);
+        return $this->violationResponse($attempt, 'tab_switch');
     }
 
     /**
@@ -276,22 +383,7 @@ class ExamAttemptController extends Controller
      */
     public function trackFullscreenExit(Request $request, ExamAttempt $attempt)
     {
-        // Check if attempt belongs to this user
-        if ($attempt->user_id !== auth()->id()) {
-            return response()->json(['success' => false], 403);
-        }
-
-        // Check if attempt is still in progress
-        if ($attempt->status !== 'in_progress') {
-            return response()->json(['success' => false], 400);
-        }
-
-        $attempt->recordFullscreenExit();
-
-        return response()->json([
-            'success' => true,
-            'fullscreenExits' => $attempt->fullscreen_exits,
-        ]);
+        return $this->violationResponse($attempt, 'fullscreen_exit');
     }
 
     /**
@@ -299,32 +391,7 @@ class ExamAttemptController extends Controller
      */
     public function trackWindowBlur(Request $request, ExamAttempt $attempt)
     {
-        // Check if attempt belongs to this user
-        if ($attempt->user_id !== auth()->id()) {
-            return response()->json(['success' => false], 403);
-        }
-
-        // Check if attempt is still in progress
-        if ($attempt->status !== 'in_progress') {
-            return response()->json(['success' => false], 400);
-        }
-
-        $autoSubmitted = $attempt->recordWindowBlur();
-
-        // Check if attempt was auto-submitted due to max violations
-        if ($autoSubmitted || $attempt->fresh()->status !== 'in_progress') {
-            return response()->json([
-                'success' => true,
-                'autoSubmitted' => true,
-                'message' => 'Maximum window focus losses exceeded. Exam auto-submitted.',
-            ]);
-        }
-
-        return response()->json([
-            'success' => true,
-            'windowBlurs' => $attempt->window_blurs,
-            'maxWindowBlurs' => $attempt->exam->max_window_blurs,
-        ]);
+        return $this->violationResponse($attempt, 'window_blur');
     }
 
     /**
@@ -332,30 +399,7 @@ class ExamAttemptController extends Controller
      */
     public function trackMultipleScreen(Request $request, ExamAttempt $attempt)
     {
-        // Check if attempt belongs to this user
-        if ($attempt->user_id !== auth()->id()) {
-            return response()->json(['success' => false], 403);
-        }
-
-        // Check if attempt is still in progress
-        if ($attempt->status !== 'in_progress') {
-            return response()->json(['success' => false], 400);
-        }
-
-        $autoSubmitted = $attempt->recordMultipleScreenDetection();
-
-        if ($autoSubmitted || $attempt->fresh()->status !== 'in_progress') {
-            return response()->json([
-                'success' => true,
-                'autoSubmitted' => true,
-                'message' => 'Multiple screens detected. Exam auto-submitted.',
-            ]);
-        }
-
-        return response()->json([
-            'success' => true,
-            'multipleScreenDetections' => $attempt->multiple_screen_detections,
-        ]);
+        return $this->violationResponse($attempt, 'multiple_screen');
     }
 
     /**
@@ -363,30 +407,7 @@ class ExamAttemptController extends Controller
      */
     public function trackInactivity(Request $request, ExamAttempt $attempt)
     {
-        // Check if attempt belongs to this user
-        if ($attempt->user_id !== auth()->id()) {
-            return response()->json(['success' => false], 403);
-        }
-
-        // Check if attempt is still in progress
-        if ($attempt->status !== 'in_progress') {
-            return response()->json(['success' => false], 400);
-        }
-
-        $autoSubmitted = $attempt->recordInactivity();
-
-        if ($autoSubmitted || $attempt->fresh()->status !== 'in_progress') {
-            return response()->json([
-                'success' => true,
-                'autoSubmitted' => true,
-                'message' => 'User inactivity duration exceeded. Exam auto-submitted.',
-            ]);
-        }
-
-        return response()->json([
-            'success' => true,
-            'inactivityTriggers' => $attempt->inactivity_triggers,
-        ]);
+        return $this->violationResponse($attempt, 'inactivity');
     }
 
     /**
@@ -394,21 +415,35 @@ class ExamAttemptController extends Controller
      */
     public function trackKeyBlock(Request $request, ExamAttempt $attempt)
     {
-        // Check if attempt belongs to this user
+        return $this->violationResponse($attempt, 'key_block');
+    }
+
+    /**
+     * Payload seragam untuk seluruh endpoint pelanggaran anti-cheat.
+     *
+     * Tidak ada lagi auto-submit karena pelanggaran: pelanggaran berat
+     * mem-pause attempt, pelanggaran ringan hanya mencatat peringatan.
+     */
+    protected function violationResponse(ExamAttempt $attempt, string $type)
+    {
         if ($attempt->user_id !== auth()->id()) {
             return response()->json(['success' => false], 403);
         }
 
-        // Check if attempt is still in progress
-        if ($attempt->status !== 'in_progress') {
-            return response()->json(['success' => false], 400);
-        }
-
-        $attempt->recordKeyBlock();
+        $prefix = auth()->user()->getRolePrefix();
+        $result = $attempt->recordViolation($type);
+        $attempt->refresh();
 
         return response()->json([
             'success' => true,
-            'keyBlocks' => $attempt->key_blocks,
+            'type' => $result['type'],
+            'count' => $result['count'],
+            'threshold' => $result['threshold'],
+            'remaining' => $result['remaining'],
+            'action' => $result['action'],
+            'paused' => $attempt->isPaused(),
+            'status' => $result['status'],
+            'blocked_url' => route("{$prefix}.exams.blocked", $attempt),
         ]);
     }
 
@@ -422,19 +457,31 @@ class ExamAttemptController extends Controller
             return response()->json(['success' => false], 403);
         }
 
+        $prefix = auth()->user()->getRolePrefix();
         $remainingSeconds = $attempt->getTimeRemaining();
+        $paused = $attempt->isPaused();
 
         // ✅ FIX: getTimeRemaining() mengembalikan null bila attempt tidak valid
         // / bukan in_progress. Jangan laporkan sebagai 0 (waktu habis) agar
         // client tidak auto-submit. Beri tahu status & URL review agar client
         // dapat redirect dengan benar.
         if ($remainingSeconds === null) {
-            $prefix = auth()->user()->getRolePrefix();
+            // Attempt yang dijeda tidak boleh diarahkan ke halaman review.
+            if ($paused) {
+                return response()->json([
+                    'success' => false,
+                    'status' => $attempt->status,
+                    'isTimeUp' => false,
+                    'paused' => true,
+                    'blocked_url' => route("{$prefix}.exams.blocked", $attempt),
+                ]);
+            }
 
             return response()->json([
                 'success' => false,
                 'status' => $attempt->status,
                 'isTimeUp' => false,
+                'paused' => false,
                 'redirect_url' => route("{$prefix}.exams.review-attempt", $attempt),
             ]);
         }
@@ -444,7 +491,10 @@ class ExamAttemptController extends Controller
             'status' => $attempt->status,
             'seconds_remaining' => $remainingSeconds,
             'timeRemaining' => $remainingSeconds,
-            'isTimeUp' => $remainingSeconds === 0,
+            // Saat dijeda, waktu dibekukan → jangan pernah dilaporkan habis.
+            'isTimeUp' => ! $paused && $remainingSeconds === 0,
+            'paused' => $paused,
+            'blocked_url' => $paused ? route("{$prefix}.exams.blocked", $attempt) : null,
         ]);
     }
 

@@ -39,7 +39,14 @@ Route::prefix('exam')->name('guest.exams.')->group(function () {
     Route::get('/result/{token}', [App\Http\Controllers\GuestExamController::class, 'reviewByToken'])
         ->middleware('throttle:20,1')
         ->name('review-token');
-    Route::post('/attempt/{attempt}/violation', [App\Http\Controllers\GuestExamController::class, 'logViolation'])->name('log-violation');
+    Route::post('/attempt/{attempt}/violation', [App\Http\Controllers\GuestExamController::class, 'logViolation'])
+        ->middleware('throttle:exam-anticheat')
+        ->name('log-violation');
+
+    // OPSI C: sinkronisasi sisa waktu untuk halaman ujian guest.
+    Route::get('/attempt/{attempt}/time-remaining', [App\Http\Controllers\GuestExamController::class, 'getTimeRemaining'])
+        ->middleware('throttle:exam-anticheat')
+        ->name('time-remaining');
 });
 
 // Default dashboard (fallback)
@@ -102,6 +109,8 @@ Route::middleware(['auth', 'verified', 'role:admin', 'log.admin'])->prefix('admi
     Route::post('cheating-incidents/bulk-resolve', [App\Http\Controllers\Admin\CheatingIncidentController::class, 'bulkResolve'])->name('cheating-incidents.bulk-resolve');
     Route::resource('cheating-incidents', App\Http\Controllers\Admin\CheatingIncidentController::class)->only(['index', 'show']);
     Route::post('cheating-incidents/{cheatingIncident}/resolve', [App\Http\Controllers\Admin\CheatingIncidentController::class, 'resolve'])->name('cheating-incidents.resolve');
+    // Anti-Cheat Opsi C — lanjutkan ujian yang dijeda langsung dari halaman insiden
+    Route::post('cheating-incidents/{cheatingIncident}/resume-attempt', [App\Http\Controllers\Admin\CheatingIncidentController::class, 'resumeAttempt'])->name('cheating-incidents.resume-attempt');
 
     // Course Management
     Route::resource('courses', App\Http\Controllers\Admin\CourseController::class);
@@ -473,6 +482,12 @@ Route::middleware(['auth', 'verified', 'role:siswa'])->prefix('siswa')->name('si
     Route::post('attempts/{attempt}/save-answer', [App\Http\Controllers\ExamAttemptController::class, 'saveAnswer'])->name('exams.save-answer');
     Route::post('attempts/{attempt}/submit', [App\Http\Controllers\ExamAttemptController::class, 'submit'])->name('exams.submit');
 
+    // Anti-Cheat Opsi C — halaman blocked & self-resume (default nonaktif)
+    Route::get('attempts/{attempt}/blocked', [App\Http\Controllers\ExamAttemptController::class, 'blocked'])->name('exams.blocked');
+    Route::post('attempts/{attempt}/resume', [App\Http\Controllers\ExamAttemptController::class, 'resume'])
+        ->middleware('throttle:6,1')
+        ->name('exams.resume');
+
     // Anti-Cheat Tracking Routes
     // Named limiter `exam-anticheat` (AppServiceProvider): 120/menit PER
     // endpoint per user, bucket terpisah dari materials/forum. Tidak lagi
@@ -549,6 +564,12 @@ Route::middleware(['auth', 'verified', 'role:mahasiswa'])->prefix('mahasiswa')->
     Route::get('attempts/{attempt}/take', [App\Http\Controllers\ExamAttemptController::class, 'take'])->name('exams.take');
     Route::post('attempts/{attempt}/save-answer', [App\Http\Controllers\ExamAttemptController::class, 'saveAnswer'])->name('exams.save-answer');
     Route::post('attempts/{attempt}/submit', [App\Http\Controllers\ExamAttemptController::class, 'submit'])->name('exams.submit');
+
+    // Anti-Cheat Opsi C — halaman blocked & self-resume (default nonaktif)
+    Route::get('attempts/{attempt}/blocked', [App\Http\Controllers\ExamAttemptController::class, 'blocked'])->name('exams.blocked');
+    Route::post('attempts/{attempt}/resume', [App\Http\Controllers\ExamAttemptController::class, 'resume'])
+        ->middleware('throttle:6,1')
+        ->name('exams.resume');
 
     // Anti-Cheat Tracking Routes
     // Named limiter `exam-anticheat`: 120/menit PER endpoint per user

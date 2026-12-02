@@ -6,6 +6,7 @@ use App\Http\Controllers\Concerns\ResolvesRolePrefix;
 use App\Http\Controllers\Controller;
 use App\Constants\AuthorizationMessages;
 use App\Models\Exam;
+use App\Support\AntiCheatPolicy;
 use Illuminate\Http\Request;
 
 class ExamController extends Controller
@@ -53,7 +54,9 @@ class ExamController extends Controller
     public function create()
     {
         $courses = auth()->user()->teachingCourses;
-        return view('guru.exams.create', compact('courses'));
+        $antiCheatPolicy = AntiCheatPolicy::forExam(null);
+
+        return view('guru.exams.create', compact('courses', 'antiCheatPolicy'));
     }
 
     /**
@@ -83,6 +86,7 @@ class ExamController extends Controller
             'detect_window_blur' => 'boolean',
             'max_window_blurs' => 'required_if:detect_window_blur,true|integer|min:1',
             'detect_multiple_screens' => 'boolean',
+            'max_multiple_screens' => 'nullable|integer|min:2|max:10',
             'detect_inactivity' => 'boolean',
             'max_inactivity_minutes' => 'required_if:detect_inactivity,true|integer|min:1',
             'block_keys_and_copy' => 'boolean',
@@ -100,6 +104,11 @@ class ExamController extends Controller
         $validated['detect_multiple_screens'] = $request->boolean('detect_multiple_screens');
         $validated['detect_inactivity'] = $request->boolean('detect_inactivity');
         $validated['block_keys_and_copy'] = $request->boolean('block_keys_and_copy');
+
+        // Threshold layar tambahan: 2..10, reset ke 2 bila deteksi dimatikan.
+        $validated['max_multiple_screens'] = $validated['detect_multiple_screens']
+            ? max(2, (int) ($request->input('max_multiple_screens', 2)))
+            : 2;
 
         if (!$validated['detect_window_blur']) {
             $validated['max_window_blurs'] = 3;
@@ -150,7 +159,9 @@ class ExamController extends Controller
 
         $exam->load(['course', 'creator', 'questions', 'attempts.user']);
 
-        return view('guru.exams.show', compact('exam'));
+        $antiCheatPolicy = AntiCheatPolicy::forExam($exam);
+
+        return view('guru.exams.show', compact('exam', 'antiCheatPolicy'));
     }
 
     /**
@@ -162,7 +173,9 @@ class ExamController extends Controller
         $this->authorize('update', $exam);
 
         $courses = auth()->user()->teachingCourses;
-        return view('guru.exams.edit', compact('exam', 'courses'));
+        $antiCheatPolicy = AntiCheatPolicy::forExam($exam);
+
+        return view('guru.exams.edit', compact('exam', 'courses', 'antiCheatPolicy'));
     }
 
     /**
@@ -193,6 +206,7 @@ class ExamController extends Controller
             'detect_window_blur' => 'boolean',
             'max_window_blurs' => 'required_if:detect_window_blur,true|integer|min:1',
             'detect_multiple_screens' => 'boolean',
+            'max_multiple_screens' => 'nullable|integer|min:2|max:10',
             'detect_inactivity' => 'boolean',
             'max_inactivity_minutes' => 'required_if:detect_inactivity,true|integer|min:1',
             'block_keys_and_copy' => 'boolean',
@@ -210,6 +224,11 @@ class ExamController extends Controller
         $validated['detect_multiple_screens'] = $request->boolean('detect_multiple_screens');
         $validated['detect_inactivity'] = $request->boolean('detect_inactivity');
         $validated['block_keys_and_copy'] = $request->boolean('block_keys_and_copy');
+
+        // Threshold layar tambahan: 2..10, reset ke 2 bila deteksi dimatikan.
+        $validated['max_multiple_screens'] = $validated['detect_multiple_screens']
+            ? max(2, (int) ($request->input('max_multiple_screens', 2)))
+            : 2;
 
         if (!$validated['detect_window_blur']) {
             $validated['max_window_blurs'] = 3;

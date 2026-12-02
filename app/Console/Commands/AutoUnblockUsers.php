@@ -21,18 +21,23 @@ class AutoUnblockUsers extends Command
         $fallbackDays = (int) $this->option('days');
 
         // Find incidents that should be auto-unblocked:
-        // 1. Incidents with explicit auto_unblock_at that has passed
-        // 2. Incidents with no auto_unblock_at but blocked_at older than fallback days
-        $expiredIncidents = CheatingIncident::with('user')
-            ->where('status', 'blocked')
+        // 1. Insiden `blocked`: auto_unblock_at terlewat, atau fallback blocked_at lama
+        // 2. Insiden `reviewing`: hanya bila auto_unblock_at diset & terlewat
+        //    (OPSI C: attempt yang masih dijeda juga wajib di-resume)
+        $expiredIncidents = CheatingIncident::with(['user', 'examAttempt'])
+            ->whereIn('status', [
+                CheatingIncident::STATUS_BLOCKED,
+                CheatingIncident::STATUS_REVIEWING,
+            ])
             ->where(function ($q) use ($fallbackDays) {
                 $q->where(function ($sub) {
                     // Explicit expiry set and has passed
                     $sub->whereNotNull('auto_unblock_at')
                         ->where('auto_unblock_at', '<=', now());
                 })->orWhere(function ($sub) use ($fallbackDays) {
-                    // No explicit expiry — use fallback days
-                    $sub->whereNull('auto_unblock_at')
+                    // No explicit expiry — use fallback days (khusus status blocked)
+                    $sub->where('status', CheatingIncident::STATUS_BLOCKED)
+                        ->whereNull('auto_unblock_at')
                         ->where('blocked_at', '<=', now()->subDays($fallbackDays));
                 });
             })
@@ -47,10 +52,12 @@ class AutoUnblockUsers extends Command
 
         if ($isDryRun) {
             $this->table(
-                ['Incident ID', 'User', 'Blocked At', 'Auto Unblock At'],
+                ['Incident ID', 'User', 'Attempt ID', 'Paused At', 'Blocked At', 'Auto Unblock At'],
                 $expiredIncidents->map(fn ($i) => [
                     $i->id,
-                    $i->user?->name ?? 'Unknown',
+                    $i->user?->name ?? 'Guest / Unknown',
+                    $i->exam_attempt_id ?? '—',
+                    $i->paused_at?->format('d/m/Y H:i') ?? '—',
                     $i->blocked_at?->format('d/m/Y H:i') ?? '—',
                     $i->auto_unblock_at?->format('d/m/Y H:i') ?? "Fallback ({$fallbackDays} hari)",
                 ])
@@ -60,15 +67,28 @@ class AutoUnblockUsers extends Command
         }
 
         $unblocked = 0;
+        $resumed = 0;
 
-        DB::transaction(function () use ($expiredIncidents, $fallbackDays, &$unblocked) {
+        DB::transaction(function () use ($expiredIncidents, $fallbackDays, &$unblocked, &$resumed) {
             // Resolve all expired incidents
             CheatingIncident::whereIn('id', $expiredIncidents->pluck('id'))
                 ->update([
-                    'status' => 'resolved',
+                    'status' => CheatingIncident::STATUS_RESOLVED,
                     'resolved_at' => now(),
                     'resolution_notes' => "Auto-unblock setelah masa blokir berakhir (fallback: {$fallbackDays} hari).",
                 ]);
+
+            // OPSI C: attempt yang masih dijeda WAJIB dilanjutkan, jika tidak
+            // siswa akan tertahan di halaman blocked selamanya.
+            foreach ($expiredIncidents as $incident) {
+                $attempt = $incident->examAttempt;
+
+                if ($attempt?->isPaused()) {
+                    $attempt->resumeFromPause(null, "Auto-resume terjadwal (insiden #{$incident->id})");
+                    $resumed++;
+                    $this->line("  ✓ Resume attempt #{$attempt->id} (insiden #{$incident->id})");
+                }
+            }
 
             // Unblock unique users
             $userIds = $expiredIncidents
@@ -85,7 +105,7 @@ class AutoUnblockUsers extends Command
             }
         });
 
-        $this->info("Selesai. {$unblocked} pengguna berhasil di-unblock.");
+        $this->info("Selesai. {$unblocked} pengguna berhasil di-unblock, {$resumed} ujian dilanjutkan.");
 
         return self::SUCCESS;
     }

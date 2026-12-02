@@ -17,7 +17,12 @@ class CheatingIncidentController extends Controller
     {
         $query = CheatingIncident::with(['user', 'exam', 'examAttempt'])->latest();
 
-        if ($request->filled('status') && in_array($request->status, [
+        if ($request->filled('status') && $request->status === 'paused') {
+            // OPSI C: filter attempt ujian yang sedang dijeda (pause + block).
+            $query->whereHas('examAttempt', function ($attemptQuery) {
+                $attemptQuery->where('status', 'paused');
+            });
+        } elseif ($request->filled('status') && in_array($request->status, [
             CheatingIncident::STATUS_BLOCKED,
             CheatingIncident::STATUS_RESOLVED,
             CheatingIncident::STATUS_REVIEWING,
@@ -113,11 +118,48 @@ class CheatingIncidentController extends Controller
             );
         }
 
-        [$flashKey, $flashMessage] = $this->resolveFlashMessage($shouldReset, $unblockSkipped);
+        // OPSI C: lanjutkan attempt yang dijeda karena insiden ini.
+        $attempt = $cheatingIncident->examAttempt;
+        $resumed = false;
+
+        if ($attempt && in_array($attempt->status, ['paused', 'in_progress'], true)) {
+            $resumed = $attempt->resumeFromPause($request->user(), $request->resolution_notes);
+        }
+
+        [$flashKey, $flashMessage] = $this->resolveFlashMessage($shouldReset, $unblockSkipped, $resumed);
 
         return redirect()
             ->route('admin.cheating-incidents.show', $cheatingIncident)
             ->with($flashKey, $flashMessage);
+    }
+
+    /**
+     * Lanjutkan attempt yang dijeda tanpa menutup insidennya.
+     */
+    public function resumeAttempt(Request $request, CheatingIncident $cheatingIncident)
+    {
+        $request->validate([
+            'resolution_notes' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $attempt = $cheatingIncident->examAttempt;
+
+        if (! $attempt) {
+            return back()->with('warning', 'Insiden ini tidak memiliki attempt ujian.');
+        }
+
+        if (! $attempt->isPaused()) {
+            return back()->with('info', 'Attempt ujian tidak sedang dijeda.');
+        }
+
+        $resumed = $attempt->resumeFromPause($request->user(), $request->resolution_notes);
+
+        return back()->with(
+            $resumed ? 'success' : 'warning',
+            $resumed
+                ? 'Ujian dilanjutkan dengan sisa waktu terkunci.'
+                : 'Ujian gagal dilanjutkan (status attempt sudah berubah).'
+        );
     }
 
     /**
@@ -126,17 +168,21 @@ class CheatingIncidentController extends Controller
      *
      * @return array{0: string, 1: string}
      */
-    private function resolveFlashMessage(bool $shouldReset, bool $unblockSkipped): array
+    private function resolveFlashMessage(bool $shouldReset, bool $unblockSkipped, bool $resumed = false): array
     {
+        $suffix = $resumed
+            ? ' Ujian dilanjutkan dengan sisa waktu terkunci.'
+            : ' Ujian sudah tidak aktif (tidak ada yang dilanjutkan).';
+
         if (! $shouldReset) {
-            return ['success', 'Insiden berhasil ditandai sebagai selesai. Akses login pengguna tetap diblokir.'];
+            return ['success', 'Insiden berhasil ditandai sebagai selesai. Akses login pengguna tetap diblokir.' . $suffix];
         }
 
         if ($unblockSkipped) {
-            return ['warning', 'Insiden ditandai selesai, tetapi akun pengguna tidak sedang diblokir — status login tidak berubah.'];
+            return ['warning', 'Insiden ditandai selesai, tetapi akun pengguna tidak sedang diblokir — status login tidak berubah.' . $suffix];
         }
 
-        return ['success', 'Insiden berhasil ditandai sebagai selesai dan akses login pengguna telah diaktifkan kembali.'];
+        return ['success', 'Insiden berhasil ditandai sebagai selesai dan akses login pengguna telah diaktifkan kembali.' . $suffix];
     }
 
     /**
@@ -163,7 +209,9 @@ class CheatingIncidentController extends Controller
             return back()->with('info', 'Tidak ada insiden yang perlu diselesaikan.');
         }
 
-        DB::transaction(function () use ($incidents, $request) {
+        $resumedCount = 0;
+
+        DB::transaction(function () use ($incidents, $request, &$resumedCount) {
             $resolver = $request->user();
             $notes = $request->resolution_notes;
 
@@ -199,11 +247,25 @@ class CheatingIncidentController extends Controller
                     $user?->resetLoginBlock($resolver, $notes, $userIncidents->first()->id);
                 }
             }
+
+            // OPSI C: lanjutkan attempt yang dijeda akibat insiden ini.
+            foreach ($incidents as $incident) {
+                $attempt = $incident->examAttempt;
+
+                if ($attempt?->isPaused()) {
+                    if ($attempt->resumeFromPause($resolver, $notes)) {
+                        $resumedCount++;
+                    }
+                }
+            }
         });
 
         $count = $incidents->count();
+        $resumeNote = $resumedCount > 0
+            ? " {$resumedCount} ujian dilanjutkan dengan sisa waktu terkunci."
+            : '';
 
-        return back()->with('success', "{$count} insiden berhasil diselesaikan.");
+        return back()->with('success', "{$count} insiden berhasil diselesaikan.{$resumeNote}");
     }
 
     /**

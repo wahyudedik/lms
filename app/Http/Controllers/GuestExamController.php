@@ -162,6 +162,14 @@ class GuestExamController extends Controller
             abort(403, 'Attempt ini bukan untuk guest!');
         }
 
+        // OPSI C: guest yang dijeda (mode pengawas manual) melihat instruksi
+        // menunggu pengawas — bukan dianggap "sudah selesai".
+        if ($attempt->isPaused()) {
+            $exam = $attempt->exam;
+
+            return response()->view('guest.exams.paused', compact('attempt', 'exam'));
+        }
+
         if ($attempt->status !== 'in_progress') {
             return redirect()->route('guest.exams.review', $attempt->id)
                 ->with('info', 'Ujian sudah selesai!');
@@ -357,7 +365,12 @@ class GuestExamController extends Controller
     }
 
     /**
-     * Log anti-cheat violation for guest (AJAX)
+     * Log anti-cheat violation for guest (AJAX).
+     *
+     * Memakai dispatcher `recordViolation()` yang sama dengan siswa sehingga
+     * ambang pelanggaran identik (single source of truth di
+     * ExamAttempt::effectiveThreshold()). Auto-submit guest ditangani oleh
+     * pauseAndSubmitGuest(); method ini tidak memanggil autoSubmit() langsung.
      */
     public function logViolation(Request $request, $attemptId)
     {
@@ -376,41 +389,69 @@ class GuestExamController extends Controller
         }
 
         $request->validate([
-            'type' => 'required|in:tab_switch,fullscreen_exit',
+            'type' => 'required|in:tab_switch,fullscreen_exit,window_blur,multiple_screen,inactivity,key_block',
         ]);
 
-        // Use atomic increment for tab_switches/fullscreen_exits to prevent race conditions
-        if ($request->type === 'tab_switch') {
-            $attempt->increment('tab_switches');
-        } elseif ($request->type === 'fullscreen_exit') {
-            $attempt->increment('fullscreen_exits');
+        $result = $attempt->recordViolation($request->type); // ambang identik siswa
+
+        return response()->json([
+            'success' => true,
+            'type' => $result['type'],
+            'count' => $result['count'],
+            'threshold' => $result['threshold'],
+            'remaining' => $result['remaining'],
+            'action' => $result['action'], // warning|paused|submitted
+            'paused' => $attempt->fresh()->isPaused(),
+            'auto_submitted' => $result['action'] === 'submitted',
+            'message' => $result['action'] === 'submitted'
+                ? 'Ujian dihentikan karena pelanggaran berulang.'
+                : 'Pelanggaran tercatat.',
+        ]);
+    }
+
+    /**
+     * OPSI C: sisa waktu untuk halaman ujian guest (AJAX).
+     *
+     * Payload mengikuti versi siswa (§5.1), ditambah `paused`. Guest yang
+     * dijeda (mode pengawas manual) diberi tahu agar menampilkan instruksi
+     * menunggu pengawas — bukan menghitung mundur.
+     */
+    public function getTimeRemaining($attemptId)
+    {
+        $attempt = ExamAttempt::findOrFail($attemptId);
+
+        // Verifikasi sesi guest: token harus cocok dengan attempt ini.
+        if (
+            ! Session::has('guest_attempt_token') ||
+            Session::get('guest_attempt_token') != $attempt->guest_token
+        ) {
+            return response()->json(['success' => false, 'message' => 'Unauthorized'], 403);
         }
 
-        // Append violation log (reload to get fresh data after atomic increment)
-        $attempt->refresh();
-        $violations = $attempt->violations ?? [];
-        $violations[] = [
-            'type' => $request->type,
-            'time' => now()->toISOString(),
-        ];
-        $attempt->violations = $violations;
-        $attempt->save();
+        if (! $attempt->is_guest) {
+            return response()->json(['success' => false, 'message' => 'Invalid attempt'], 400);
+        }
 
-        // Check if max violations reached
-        $exam = $attempt->exam;
-        if ($exam->detect_tab_switch && $attempt->tab_switches >= $exam->max_tab_switches) {
-            $attempt->autoSubmit();
+        $paused = $attempt->isPaused();
+        $remainingSeconds = $attempt->getTimeRemaining();
 
+        if ($remainingSeconds === null) {
             return response()->json([
-                'success' => true,
-                'auto_submit' => true,
-                'message' => 'Ujian otomatis diselesaikan karena terlalu banyak pelanggaran',
+                'success' => false,
+                'status' => $attempt->status,
+                'isTimeUp' => false,
+                'paused' => $paused,
+                'redirect_url' => route('guest.exams.review', $attempt->id),
             ]);
         }
 
         return response()->json([
             'success' => true,
-            'violations' => $attempt->tab_switches + $attempt->fullscreen_exits,
+            'status' => $attempt->status,
+            'seconds_remaining' => $remainingSeconds,
+            'timeRemaining' => $remainingSeconds,
+            'isTimeUp' => ! $paused && $remainingSeconds === 0,
+            'paused' => $paused,
         ]);
     }
 }
