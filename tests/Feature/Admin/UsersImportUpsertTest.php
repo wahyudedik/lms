@@ -165,7 +165,7 @@ test('import updates user by email if ID is not provided', function () {
     expect(Hash::check('another_new_pass', $user->password))->toBeTrue();
 });
 
-test('import creates new user with default password if password column is empty', function () {
+test('import creates new user with random password and must_change_password flag if password column is empty', function () {
     $row = [
         'id' => '',
         'name' => 'New User',
@@ -188,9 +188,52 @@ test('import creates new user with default password if password column is empty'
     expect($result->name)->toBe('New User');
     expect($result->email)->toBe('new@example.com');
 
-    // Default password should be used
-    $defaultPassword = config('app.default_user_password', 'LMS2024@Pass');
-    expect(Hash::check($defaultPassword, $result->password))->toBeTrue();
+    // Password acak per user: tidak lagi memakai password default lama
+    expect($result->must_change_password)->toBeTrue();
+    expect(Hash::check('LMS2024@Pass', $result->password))->toBeFalse();
+    expect(Hash::check('', $result->password))->toBeFalse();
+    $result->save();
+    expect(User::where('email', 'new@example.com')->first()->must_change_password)->toBeTrue();
+});
+
+test('import creates new user without must_change_password flag when password column is filled', function () {
+    $row = [
+        'id' => '',
+        'name' => 'New Explicit Pass',
+        'email' => 'explicit@example.com',
+        'password' => 'explicit_secret_123',
+        'role' => 'siswa',
+    ];
+
+    $import = new UsersImport;
+    $result = $import->model($import->prepareForValidation($row));
+
+    expect($result)->toBeInstanceOf(User::class);
+    expect($result->must_change_password)->toBeFalse();
+    expect(Hash::check('explicit_secret_123', $result->password))->toBeTrue();
+});
+
+test('import preserves must_change_password flag of existing user when password column is blank', function () {
+    $user = User::factory()->create([
+        'email' => 'flagged@example.com',
+        'password' => Hash::make('old_password'),
+        'must_change_password' => true,
+    ]);
+
+    $row = [
+        'id' => $user->id,
+        'name' => 'Flagged User',
+        'email' => 'flagged@example.com',
+        'password' => '',
+        'role' => 'siswa',
+    ];
+
+    $import = new UsersImport;
+    $import->model($import->prepareForValidation($row));
+
+    $user->refresh();
+    expect($user->must_change_password)->toBeTrue();
+    expect(Hash::check('old_password', $user->password))->toBeTrue();
 });
 
 test('import creates new user with custom password if password column is filled', function () {
@@ -208,6 +251,7 @@ test('import creates new user with custom password if password column is filled'
 
     expect($result)->toBeInstanceOf(User::class);
     expect(Hash::check('my_custom_secret_123', $result->password))->toBeTrue();
+    expect($result->must_change_password)->toBeFalse();
 });
 
 test('import throws exception if trying to change email to an already taken email', function () {

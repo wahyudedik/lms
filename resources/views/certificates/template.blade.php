@@ -283,7 +283,8 @@
         <div class="corner corner-br"></div>
 
         <div class="content">
-            <div class="institution-name">{{ config('certificate.institution.name', 'Learning Management System') }}
+            <div class="institution-name">
+                {{ \App\Models\Setting::get('certificate_institution_name', config('certificate.institution.name')) }}
             </div>
             <div class="certificate-title">Sertifikat</div>
             <div class="certificate-subtitle">Penyelesaian Kursus</div>
@@ -336,8 +337,12 @@
                         </td>
                         <td>
                             <div class="sig-line"></div>
-                            <div class="sig-name">{{ config('certificate.institution.director', 'Direktur') }}</div>
-                            <div class="sig-title">{{ config('certificate.institution.name', 'LMS Platform') }}</div>
+                            <div class="sig-name">
+                                {{ \App\Models\Setting::get('certificate_director_name', config('certificate.institution.director')) }}
+                            </div>
+                            <div class="sig-title">
+                                {{ \App\Models\Setting::get('certificate_institution_name', config('certificate.institution.name')) }}
+                            </div>
                         </td>
                     </tr>
                 </table>

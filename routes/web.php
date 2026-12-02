@@ -597,6 +597,10 @@ Route::middleware(['auth', 'verified', 'role:mahasiswa'])->prefix('mahasiswa')->
 });
 
 Route::middleware('auth')->group(function () {
+    // Wajib ganti password (user hasil import / reset admin)
+    Route::get('/password/change', [\App\Http\Controllers\Auth\ForcePasswordChangeController::class, 'edit'])->name('password.force');
+    Route::put('/password/change', [\App\Http\Controllers\Auth\ForcePasswordChangeController::class, 'update'])->middleware('throttle:10,1')->name('password.force.update');
+
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
     Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');

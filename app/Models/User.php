@@ -23,6 +23,8 @@ use Illuminate\Support\Facades\Storage;
  * @property string|null $address
  * @property string|null $profile_photo
  * @property bool $is_active
+ * @property bool $must_change_password
+ * @property \Illuminate\Support\Carbon|null $password_changed_at
  * @property \Illuminate\Support\Carbon|null $login_blocked_at
  * @property string|null $login_blocked_reason
  * @property \Illuminate\Support\Carbon|null $email_verified_at
@@ -106,6 +108,8 @@ class User extends Authenticatable
         'address',
         'profile_photo',
         'is_active',
+        'must_change_password',
+        'password_changed_at',
         'username',
     ];
 
@@ -131,6 +135,8 @@ class User extends Authenticatable
             'password' => 'hashed',
             'birth_date' => 'date',
             'is_active' => 'boolean',
+            'must_change_password' => 'boolean',
+            'password_changed_at' => 'datetime',
             'login_blocked_at' => 'datetime',
         ];
     }

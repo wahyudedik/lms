@@ -60,7 +60,12 @@ return Application::configure(basePath: dirname(__DIR__))
             'role' => \App\Http\Middleware\CheckRole::class,
             'roles' => \App\Http\Middleware\CheckMultipleRoles::class,
             'log.admin' => \App\Http\Middleware\LogAdminAction::class,
+            'password.changed' => \App\Http\Middleware\EnsurePasswordIsChanged::class,
         ]);
+
+        // Paksa ganti password setelah login pertama. Ditempelkan ke grup `web`
+        // (bukan global) agar route stateless/aset tidak terkena.
+        $middleware->appendToGroup('web', \App\Http\Middleware\EnsurePasswordIsChanged::class);
 
         // Track user activity
         $middleware->append(\App\Http\Middleware\TrackUserActivity::class);

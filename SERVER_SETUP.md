@@ -512,6 +512,90 @@ services:
 
 ---
 
+## 🔐 Nginx HTTPS — `fastcgi_param HTTPS on` (WAJIB untuk `SESSION_SECURE_COOKIE=true`)
+
+Karena `.env.production` memakai `SESSION_SECURE_COOKIE=true`, Laravel **hanya**
+mengirim cookie session lewat HTTPS. Laravel menentukan skema request dari
+variabel server `HTTPS`. Jika Nginx di blok `listen 443 ssl;` **tidak** mengirim
+`fastcgi_param HTTPS on;`, maka PHP menganggap request adalah HTTP biasa →
+cookie `Secure` tidak dipasang → sesi/login gagal → muncul **HTTP 419**
+(Page Expired) atau **redirect loop** antara halaman login dan dashboard.
+
+### Contoh blok `server` 443 yang benar
+
+```nginx
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name koneksi.smktelekomunikasidu.sch.id;
+
+    root /var/www/koneksi/public;
+    index index.php;
+
+    ssl_certificate     /etc/letsencrypt/live/koneksi.smktelekomunikasidu.sch.id/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/koneksi.smktelekomunikasidu.sch.id/privkey.pem;
+
+    add_header X-Frame-Options "SAMEORIGIN";
+    add_header X-Content-Type-Options "nosniff";
+
+    charset utf-8;
+
+    location / {
+        try_files $uri $uri/ /index.php?$query_string;
+    }
+
+    location = /favicon.ico { access_log off; log_not_found off; }
+    location = /robots.txt  { access_log off; log_not_found off; }
+
+    error_page 404 /index.php;
+
+    location ~ \.php$ {
+        # ⬇️ WAJIB: beri tahu PHP bahwa request ini HTTPS.
+        # Tanpa baris ini, SESSION_SECURE_COOKIE=true menyebabkan 419 / redirect loop.
+        fastcgi_param HTTPS on;
+        # Opsional namun disarankan bila ada reverse proxy / load balancer di depan:
+        # fastcgi_param HTTP_X_FORWARDED_PROTO https;
+
+        # Sertakan file global param FastCGI (sudah berisi SCRIPT_FILENAME, dll).
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;
+        fastcgi_param DOCUMENT_ROOT $realpath_root;
+        fastcgi_pass unix:/run/php/php8.3-fpm.sock;   # sesuaikan versi & socket/PHP-FPM
+        fastcgi_index index.php;
+    }
+
+    location ~ /\.(?!well-known).* {
+        deny all;
+    }
+
+    access_log /var/log/nginx/koneksi.access.log;
+    error_log  /var/log/nginx/koneksi.error.log;
+}
+```
+
+> ℹ️ Jika aplikasi berada di belakang Cloudflare / reverse proxy lain yang sudah
+> menangani TLS, pastikan pula `TRUSTED_PROXIES` di `.env` diisi dengan benar
+> (lihat catatan di `.env.production`) dan tambahkan
+> `fastcgi_param HTTP_X_FORWARDED_PROTO https;`.
+>
+> ℹ️ Jalur cepat verifikasi: buka halaman login, cek cookie `koneksi-session`
+> pada DevTools browser harus memiliki atribut **`Secure`**. Jika tidak ada →
+> `fastcgi_param HTTPS on;` belum diterapkan.
+
+### Terapkan & reload Nginx
+
+```bash
+# 1. Uji sintaks konfigurasi — harus "syntax is ok" / "test is successful"
+sudo nginx -t
+
+# 2. Reload (tanpa memutus koneksi aktif / ujian yang sedang berjalan)
+sudo systemctl reload nginx
+```
+
+Bila `nginx -t` gagal, **jangan** reload — perbaiki dulu file konfigurasinya.
+
+---
+
 ## ✅ Verifikasi Instalasi
 
 Jalankan perintah berikut untuk memverifikasi semua extension sudah terinstall:

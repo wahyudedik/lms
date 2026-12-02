@@ -201,9 +201,18 @@ class UserController extends Controller
             'password' => ['required', 'confirmed', Rules\Password::defaults()],
         ]);
 
-        $user->update([
+        $attributes = [
             'password' => Hash::make($request->password),
-        ]);
+        ];
+
+        // Admin mereset password user LAIN -> wajibkan ganti password saat login
+        // berikutnya. Bila admin mengganti password-nya sendiri, jangan dipaksa.
+        if ($user->id !== $request->user()->id) {
+            $attributes['must_change_password'] = true;
+            $attributes['password_changed_at'] = null;
+        }
+
+        $user->update($attributes);
 
         return redirect()->route('admin.users.edit', $user)
             ->with('success', 'User password updated successfully.');
@@ -712,7 +721,7 @@ class UserController extends Controller
             '5. Gender yang didukung: laki-laki, perempuan',
             '6. Status yang didukung: active, inactive',
             '7. Format tanggal: YYYY-MM-DD (contoh: 2000-01-01)',
-            '8. Semua user akan mendapat password default: LMS2024@Pass',
+            '8. User tanpa kolom password akan dibuat dengan password acak dan WAJIB mengganti password saat login pertama',
             '9. Baris abu-abu (baris 2) adalah panduan format, silakan dihapus sebelum diisi',
         ];
 

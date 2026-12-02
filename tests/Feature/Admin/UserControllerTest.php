@@ -341,6 +341,8 @@ test('admin can update password of another user', function () {
     $response->assertSessionHas('success');
 
     expect(\Illuminate\Support\Facades\Hash::check('newPassword123!', $user->refresh()->password))->toBeTrue();
+    expect($user->must_change_password)->toBeTrue();
+    expect($user->password_changed_at)->toBeNull();
 });
 
 test('admin can update their own password via admin panel', function () {
@@ -361,6 +363,8 @@ test('admin can update their own password via admin panel', function () {
     $this->assertAuthenticatedAs($admin);
 
     expect(\Illuminate\Support\Facades\Hash::check('newPassword123!', $admin->refresh()->password))->toBeTrue();
+    // Admin mengganti password sendiri -> tidak dipaksa ganti lagi
+    expect($admin->must_change_password)->toBeFalse();
 });
 
 test('admin can search users with empty role and status filters', function () {

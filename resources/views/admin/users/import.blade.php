@@ -98,31 +98,16 @@
             <!-- Password Info Card -->
             <div class="bg-green-50 border border-green-200 rounded-lg p-6 mb-6 shadow-md">
                 <h3 class="text-lg font-bold text-green-900 mb-4">
-                    <i class="fas fa-lock text-green-700 mr-2"></i>{{ __('Default Password') }}
+                    <i class="fas fa-lock text-green-700 mr-2"></i>{{ __('Password User Baru') }}
                 </h3>
-                <div class="bg-white border-2 border-green-300 rounded-lg p-4 mb-4">
-                    <p class="text-center">
-                        <span class="text-sm text-gray-600 block mb-2">{{ __('All users will use password:') }}</span>
-                        <code
-                            class="text-2xl font-bold text-green-700 bg-green-100 px-4 py-2 rounded-lg">LMS2024@Pass</code>
-                    </p>
-                </div>
                 <ul class="text-sm text-green-800 space-y-2">
                     <li class="flex items-start">
-                        <i class="fas fa-check-circle text-green-600 mr-2 mt-0.5"></i>
-                        <span><strong>{{ __('No need to fill password during import') }}</strong></span>
+                        <i class="fas fa-shield-halved text-green-600 mr-2 mt-0.5"></i>
+                        <span><strong>{{ __('User baru tanpa kolom password akan dibuat dengan password acak dan WAJIB mengganti password saat login pertama.') }}</strong></span>
                     </li>
                     <li class="flex items-start">
                         <i class="fas fa-check-circle text-green-600 mr-2 mt-0.5"></i>
-                        <span>{{ __('System automatically sets password :password for all users', ['password' => 'LMS2024@Pass']) }}</span>
-                    </li>
-                    <li class="flex items-start">
-                        <i class="fas fa-check-circle text-green-600 mr-2 mt-0.5"></i>
-                        <span>{{ __('After import, export the Excel file to get user + password list') }}</span>
-                    </li>
-                    <li class="flex items-start">
-                        <i class="fas fa-exclamation-triangle text-yellow-600 mr-2 mt-0.5"></i>
-                        <span><strong>{{ __('Remind users to change password immediately after login') }}</strong></span>
+                        <span>{{ __('Isi kolom password pada file import bila ingin menetapkan password eksplisit (user tidak dipaksa mengganti password).') }}</span>
                     </li>
                 </ul>
             </div>

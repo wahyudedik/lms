@@ -189,9 +189,6 @@ class UsersImport implements SkipsEmptyRows, SkipsOnError, SkipsOnFailure, ToMod
      */
     public function model(array $row): ?User
     {
-        // Default password dari config
-        $defaultPassword = config('app.default_user_password', 'LMS2024@Pass');
-
         $email = null;
         if (isset($row['email']) && is_string($row['email'])) {
             $email = strtolower(trim($row['email']));
@@ -224,9 +221,12 @@ class UsersImport implements SkipsEmptyRows, SkipsOnError, SkipsOnFailure, ToMod
 
             $user->name = $row['name'] ?? $user->name;
 
-            // Password HANYA diganti bila kolom password diisi pada file
+            // Password HANYA diganti bila kolom password diisi pada file.
+            // Saat password diisi eksplisit oleh admin, user tidak dipaksa ganti
+            // password. Saat kolom kosong, password & flag lama dipertahankan.
             if (isset($row['password']) && $row['password'] !== '' && $row['password'] !== null) {
                 $user->password = Hash::make($row['password']);
+                $user->must_change_password = false;
             }
 
             $user->role = $this->mapRole($row['role'] ?? $user->role);
@@ -249,10 +249,18 @@ class UsersImport implements SkipsEmptyRows, SkipsOnError, SkipsOnFailure, ToMod
             return null; // Return null agar tidak dibuat record baru oleh Maatwebsite Excel
         }
 
-        // Tentukan password untuk user baru
-        $password = $defaultPassword;
-        if (isset($row['password']) && $row['password'] !== '' && $row['password'] !== null) {
+        // Tentukan password untuk user baru.
+        // - Kolom password diisi -> pakai password eksplisit, tidak wajib ganti.
+        // - Kolom password kosong -> generate password acak kuat per user dan
+        //   paksa user mengganti password saat login pertama.
+        $hasExplicitPassword = isset($row['password']) && $row['password'] !== '' && $row['password'] !== null;
+
+        if ($hasExplicitPassword) {
             $password = $row['password'];
+            $mustChange = false;
+        } else {
+            $password = Str::password(12);
+            $mustChange = true;
         }
 
         $this->createdCount++;
@@ -261,6 +269,7 @@ class UsersImport implements SkipsEmptyRows, SkipsOnError, SkipsOnFailure, ToMod
             'name' => $row['name'] ?? null,
             'email' => $email,
             'password' => Hash::make($password),
+            'must_change_password' => $mustChange,
             'role' => $this->mapRole($row['role'] ?? 'siswa'),
             'school_class_id' => $row['school_class_id']
                 ?? (in_array($this->mapRole($row['role'] ?? 'siswa'), ['siswa', 'mahasiswa'], true)

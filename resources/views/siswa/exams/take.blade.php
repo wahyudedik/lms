@@ -18,28 +18,45 @@
 </head>
 
 @php
-    $initialAnsweredCount = $attempt->answers
-        ->filter(function ($answer) {
-            $value = $answer->answer;
-            if (is_null($value)) {
-                return false;
-            }
-            if (is_string($value)) {
-                return trim($value) !== '';
-            }
-            if (is_array($value)) {
-                return collect($value)
-                    ->filter(function ($item) {
-                        if (is_array($item)) {
-                            return collect($item)->filter(fn($v) => $v !== null && $v !== '')->isNotEmpty();
-                        }
-                        return $item !== null && $item !== '';
-                    })
-                    ->isNotEmpty();
-            }
-            return true;
-        })
-        ->count();
+    // ✅ FIX: satu sumber kebenaran untuk status "terjawab".
+    // Placeholder Answer (answer = null) dibuat untuk SEMUA soal saat attempt
+    // dimulai, sehingga keberadaan baris Answer BUKAN indikator terjawab.
+    $isAnswerFilled = function ($value) use (&$isAnswerFilled) {
+        if (is_null($value)) {
+            return false;
+        }
+        if (is_string($value)) {
+            return trim($value) !== '';
+        }
+        if (is_array($value)) {
+            return collect($value)
+                ->filter(function ($item) use (&$isAnswerFilled) {
+                    return $isAnswerFilled($item);
+                })
+                ->isNotEmpty();
+        }
+        return true;
+    };
+
+    $initialAnsweredCount = $attempt->answers->filter(fn($answer) => $isAnswerFilled($answer->answer))->count();
+
+    // Elapsed sejak attempt dimulai (dihitung di server saat render) → dipakai
+    // sebagai fallback bila sinkronisasi waktu ke server gagal total.
+    $initialElapsedSeconds = $attempt->started_at ? max(0, (int) round($attempt->started_at->diffInSeconds(now()))) : 0;
+
+    // Durasi ujian (menit) dari input admin/guru → detik + label.
+    $examDurationMinutes = max(0, (int) $exam->duration_minutes);
+    $examDurationSeconds = $examDurationMinutes * 60;
+    $examDurationHours = intdiv($examDurationSeconds, 3600);
+    $examDurationDisplay =
+        $examDurationHours > 0
+            ? sprintf(
+                '%d:%02d:%02d',
+                $examDurationHours,
+                intdiv($examDurationSeconds % 3600, 60),
+                $examDurationSeconds % 60,
+            )
+            : sprintf('%d:%02d', intdiv($examDurationSeconds, 60), $examDurationSeconds % 60);
 @endphp
 
 <body class="font-sans antialiased bg-gray-100">
@@ -58,9 +75,12 @@
                 <div class="text-right">
                     <div class="text-2xl font-bold flex items-center justify-end gap-2" id="timer">
                         <i class="fas fa-clock"></i>
-                        <span id="timer-display">{{ $exam->duration_minutes }}:00</span>
+                        <span id="timer-display">{{ $examDurationDisplay }}</span>
                     </div>
                     <p class="text-xs text-blue-100 mt-1">Waktu tersisa</p>
+                    <p class="text-xs text-blue-200 mt-0.5" id="exam-duration-label">
+                        <i class="fas fa-hourglass-half mr-1"></i>Durasi: {{ $examDurationMinutes }} menit
+                    </p>
                 </div>
             </div>
         </div>
@@ -274,11 +294,15 @@
                         <div class="grid grid-cols-5 gap-2">
                             @foreach ($questions as $index => $question)
                                 @php
-                                    $isAnswered = $attempt->answers->where('question_id', $question->id)->first();
+                                    // ✅ FIX: baris Answer selalu ada (placeholder), jadi
+                                    // status terjawab ditentukan oleh isi jawaban.
+                                    $answerRow = $attempt->answers->firstWhere('question_id', $question->id);
+                                    $isAnswered = $answerRow ? $isAnswerFilled($answerRow->answer) : false;
                                 @endphp
                                 <button type="button" onclick="goToQuestion({{ $index }})"
-                                    class="nav-btn aspect-square rounded-lg font-semibold transition {{ $isAnswered ? 'bg-green-500 text-white hover:bg-green-600' : 'bg-gray-200 text-gray-700 hover:bg-gray-300' }} {{ $index === 0 ? 'ring-2 ring-blue-500' : '' }}"
-                                    data-question-index="{{ $index }}">
+                                    class="nav-btn aspect-square rounded-lg font-semibold transition focus:outline-none focus:ring-2 focus:ring-slate-400 {{ $isAnswered ? 'bg-slate-700 text-white hover:bg-slate-800' : 'bg-gray-200 text-gray-700 hover:bg-gray-300' }} {{ $index === 0 ? 'ring-2 ring-blue-500' : '' }}"
+                                    data-question-index="{{ $index }}"
+                                    data-answered="{{ $isAnswered ? '1' : '0' }}">
                                     {{ $index + 1 }}
                                 </button>
                             @endforeach
@@ -287,9 +311,9 @@
                         <div class="mt-6 pt-4 border-t space-y-2 text-sm">
                             <div class="flex items-center justify-between">
                                 <span class="text-gray-600">
-                                    <i class="fas fa-check-circle text-green-500 mr-1"></i>Terjawab:
+                                    <i class="fas fa-check-circle text-slate-700 mr-1"></i>Terjawab:
                                 </span>
-                                <span class="font-semibold text-green-600" id="answered-count">
+                                <span class="font-semibold text-slate-700" id="answered-count">
                                     {{ $initialAnsweredCount }}/{{ $questions->count() }}
                                 </span>
                             </div>
@@ -334,10 +358,63 @@
         let multipleScreenCount = {{ $attempt->multiple_screen_detections }};
         let inactivityCount = {{ $attempt->inactivity_triggers }};
         let currentQuestionIndex = 0;
+        // timeRemaining hanya untuk diagnosis/fallback; sumber utama = deadline.
         let timeRemaining = 0;
         let timerInterval = null;
         let timerSyncRetryDelay = 3000;
         let timerSyncRetryTimer = null;
+
+        // ✅ Auto-finish berbasis DEADLINE (timestamp target) agar akurat walau
+        // tab background / setTimeout di-throttle oleh browser.
+        let examDeadlineAt = null;
+        let resyncInterval = null;
+        let isSubmitting = false;
+        let autoSubmitTriggered = false;
+        const RESYNC_INTERVAL_MS = 45000; // resync waktu ke server tiap 45 detik
+        const examDurationSeconds = examDuration * 60;
+        const initialElapsedSeconds = {{ $initialElapsedSeconds }};
+        const pageLoadedAt = Date.now();
+
+        // ✅ FIX: bila CDN SweetAlert2 gagal dimuat, jangan biarkan script
+        // berhenti (ReferenceError) — timer & auto-finish harus tetap jalan.
+        if (!window.Swal) {
+            let lastFallbackAlertAt = 0;
+            window.Swal = {
+                fire: function(options) {
+                    const opts = typeof options === 'string' ? {
+                        title: options
+                    } : (options || {});
+                    const message = [opts.title, opts.text].filter(Boolean).join('\n\n');
+
+                    if (opts.showCancelButton) {
+                        const confirmed = window.confirm(message);
+                        return Promise.resolve({
+                            isConfirmed: confirmed,
+                            isDismissed: !confirmed
+                        });
+                    }
+
+                    // Dialog ber-timer (mis. auto-submit) → jangan menahan.
+                    if (opts.timer) {
+                        return Promise.resolve({
+                            isConfirmed: true,
+                            isDismissed: false
+                        });
+                    }
+
+                    // Feedback non-blocking berulang dibatasi 3 detik sekali.
+                    const now = Date.now();
+                    if (message && now - lastFallbackAlertAt > 3000) {
+                        lastFallbackAlertAt = now;
+                        window.alert(message);
+                    }
+                    return Promise.resolve({
+                        isConfirmed: true,
+                        isDismissed: false
+                    });
+                }
+            };
+        }
 
         // Status HTTP yang berarti request TIDAK tercatat di server (limiter / sesi).
         // Pada kondisi ini counter lokal tidak boleh dinaikkan dan auto-submit
@@ -374,11 +451,69 @@
             timerSyncRetryDelay = Math.min(timerSyncRetryDelay * 2, 30000);
         }
 
-        // Initialize timer
-        // ✅ FIX: Bila fetch gagal (network/500), JANGAN reset timer ke durasi
-        // penuh dan JANGAN auto-submit. Tampilkan banner lalu retry berkala.
-        function initTimer() {
-            fetch(`/${rolePrefix}/attempts/${attemptId}/time-remaining`, {
+        // Sisa detik dihitung dari deadline → tahan terhadap throttling tab.
+        function computeRemainingSeconds() {
+            if (examDeadlineAt !== null) {
+                return Math.max(0, Math.ceil((examDeadlineAt - Date.now()) / 1000));
+            }
+            return Math.max(0, Math.floor(timeRemaining));
+        }
+
+        // Formatter: mm:ss atau hh:mm:ss bila > 60 menit.
+        function formatDuration(totalSeconds) {
+            const safe = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+            const hours = Math.floor(safe / 3600);
+            const minutes = Math.floor((safe % 3600) / 60);
+            const seconds = safe % 60;
+            if (hours > 0) {
+                return `${hours}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+            }
+            return `${minutes}:${seconds.toString().padStart(2, '0')}`;
+        }
+
+        // Sinkronkan deadline lokal dari nilai detik milik server.
+        function applyServerRemaining(serverValue) {
+            const seconds = Math.max(0, Math.floor(Number(serverValue) || 0));
+            timeRemaining = seconds;
+            examDeadlineAt = Date.now() + seconds * 1000;
+            updateTimerDisplay();
+        }
+
+        // Ekstrak sisa detik dari respons server; null bila bentuk tak dikenali.
+        function extractRemainingSeconds(data) {
+            if (!data || typeof data !== 'object') {
+                return null;
+            }
+            const raw = data.seconds_remaining ?? data.timeRemaining;
+            if (raw === undefined || raw === null || raw === '') {
+                return null;
+            }
+            const parsed = Number(raw);
+            return Number.isFinite(parsed) ? Math.max(0, Math.floor(parsed)) : null;
+        }
+
+        function updateTimerDisplay() {
+            const remaining = computeRemainingSeconds();
+            const displayEl = document.getElementById('timer-display');
+            if (displayEl) {
+                displayEl.textContent = formatDuration(remaining);
+            }
+
+            // ✅ FIX: reset class warna lama sebelum menambah yang baru,
+            // agar status "hampir habis" tidak tertinggal setelah resync.
+            const timerEl = document.getElementById('timer');
+            if (timerEl) {
+                timerEl.classList.remove('text-red-400', 'text-yellow-300');
+                if (remaining <= 60) {
+                    timerEl.classList.add('text-red-400');
+                } else if (remaining <= 300) {
+                    timerEl.classList.add('text-yellow-300');
+                }
+            }
+        }
+
+        function fetchTimeRemaining() {
+            return fetch(`/${rolePrefix}/attempts/${attemptId}/time-remaining`, {
                     headers: {
                         'Accept': 'application/json'
                     },
@@ -389,8 +524,19 @@
                         throw new Error('Failed to fetch remaining time (HTTP ' + res.status + ')');
                     }
                     return res.json();
-                })
+                });
+        }
+
+        // Initialize timer
+        // ✅ FIX: Bila fetch gagal (network/500), tampilkan banner lalu retry.
+        // Bila deadline lokal sudah diketahui, ticker tetap berjalan sehingga
+        // saat waktu habis tetap terjadi submit (server memvalidasi ulang).
+        function initTimer() {
+            fetchTimeRemaining()
                 .then(data => {
+                    if (isSubmitting) {
+                        return;
+                    }
                     if (!data) {
                         throw new Error('Empty time response');
                     }
@@ -419,31 +565,83 @@
                     }
 
                     hideConnectionBanner();
-                    timeRemaining = serverValue;
-                    updateTimerDisplay();
+                    applyServerRemaining(serverValue);
                     startTimer();
                 })
                 .catch(error => {
                     console.error('Timer fetch error:', error);
                     showConnectionBanner('Koneksi bermasalah, mencoba ulang...');
+
+                    // Bila deadline lokal sudah lewat dan server tak bisa dihubungi,
+                    // jangan diam: submit (server tetap memvalidasi hasTimeExpired).
+                    if (examDeadlineAt !== null && computeRemainingSeconds() <= 0) {
+                        autoSubmit('Waktu habis!');
+                        return;
+                    }
+
+                    // Fallback: hitung sisa dari started_at (server-side, saat render)
+                    // + waktu berjalan di klien. Tidak menambah waktu ekstra dan
+                    // bebas dari selisih jam perangkat.
+                    if (examDeadlineAt === null) {
+                        const elapsed = initialElapsedSeconds + (Date.now() - pageLoadedAt) / 1000;
+                        const fallbackRemaining = Math.max(0, examDurationSeconds - elapsed);
+                        applyServerRemaining(fallbackRemaining);
+                        startTimer();
+
+                        if (fallbackRemaining <= 0) {
+                            verifyTimeUpAndSubmit('Waktu habis!');
+                            return;
+                        }
+                    }
+
                     scheduleTimerSyncRetry();
                 });
         }
 
-        // Verifikasi ke server sebelum auto-submit saat timer lokal habis
-        function verifyTimeUpAndSubmit(message) {
-            fetch(`/${rolePrefix}/attempts/${attemptId}/time-remaining`, {
-                    headers: {
-                        'Accept': 'application/json'
-                    },
-                    cache: 'no-store'
-                })
-                .then(res => {
-                    if (!res.ok) {
-                        throw new Error('Failed to verify time (HTTP ' + res.status + ')');
+        // Resync berkala: menyesuaikan deadline dengan server (tab background,
+        // clock drift, dsb). Gagal resync tidak menghentikan hitung mundur.
+        function resyncTimer() {
+            if (isSubmitting) {
+                return;
+            }
+
+            fetchTimeRemaining()
+                .then(data => {
+                    if (isSubmitting || !data) {
+                        return;
                     }
-                    return res.json();
+                    if (data.success === false) {
+                        if (data.redirect_url) {
+                            window.location.href = data.redirect_url;
+                            return;
+                        }
+                        throw new Error('Invalid resync response');
+                    }
+
+                    const serverValue = Number(data.seconds_remaining ?? data.timeRemaining ?? 0);
+                    if (data.isTimeUp || serverValue <= 0) {
+                        clearInterval(timerInterval);
+                        timerInterval = null;
+                        verifyTimeUpAndSubmit('Waktu habis!');
+                        return;
+                    }
+
+                    hideConnectionBanner();
+                    applyServerRemaining(serverValue);
+                    startTimer();
                 })
+                .catch(error => {
+                    console.error('Timer resync error:', error);
+                    if (computeRemainingSeconds() <= 0) {
+                        // Deadline lokal lewat → submit, jangan menunggu koneksi.
+                        autoSubmit('Waktu habis!');
+                    }
+                });
+        }
+
+        // Verifikasi ke server sebelum auto-submit saat deadline lokal habis
+        function verifyTimeUpAndSubmit(message) {
+            fetchTimeRemaining()
                 .then(data => {
                     if (data && data.success === false) {
                         if (data.redirect_url) {
@@ -453,57 +651,59 @@
                         throw new Error('Invalid verification response');
                     }
 
-                    const serverValue = Number(data.seconds_remaining ?? data.timeRemaining ?? 0);
+                    const serverValue = extractRemainingSeconds(data);
+                    if (serverValue === null) {
+                        throw new Error('Invalid verification data');
+                    }
 
-                    if (data.isTimeUp || serverValue <= 0) {
+                    if (data.isTimeUp === true || serverValue <= 0) {
                         autoSubmit(message || 'Waktu habis!');
                         return;
                     }
 
                     // Server masih punya waktu → sinkronkan & lanjutkan
                     hideConnectionBanner();
-                    timeRemaining = serverValue;
-                    updateTimerDisplay();
+                    applyServerRemaining(serverValue);
                     startTimer();
                 })
                 .catch(error => {
                     console.error('Time verification error:', error);
                     showConnectionBanner('Koneksi bermasalah, mencoba ulang...');
+
+                    // ✅ FIX: Jangan hanya banner+retry. Bila deadline lokal sudah
+                    // lewat, submit langsung; jika belum, jadwalkan retry singkat.
+                    if (computeRemainingSeconds() <= 0) {
+                        autoSubmit(message || 'Waktu habis!');
+                        return;
+                    }
+
                     scheduleTimerSyncRetry();
+                    startTimer();
                 });
         }
 
         function startTimer() {
-            if (timerInterval) {
+            if (timerInterval || isSubmitting) {
                 return;
             }
 
+            // Resync berkala agar deadline tidak melenceng dari server.
+            if (!resyncInterval) {
+                resyncInterval = setInterval(resyncTimer, RESYNC_INTERVAL_MS);
+            }
+
             timerInterval = setInterval(() => {
-                if (timeRemaining <= 0) {
+                const remaining = computeRemainingSeconds();
+                timeRemaining = remaining;
+                updateTimerDisplay();
+
+                if (remaining <= 0) {
                     clearInterval(timerInterval);
                     timerInterval = null;
                     // ✅ FIX: Jangan langsung submit; wajib konfirmasi server.
                     verifyTimeUpAndSubmit('Waktu habis!');
-                    return;
                 }
-
-                timeRemaining--;
-                updateTimerDisplay();
             }, 1000);
-        }
-
-        function updateTimerDisplay() {
-            const minutes = Math.floor(timeRemaining / 60);
-            const seconds = timeRemaining % 60;
-            document.getElementById('timer-display').textContent =
-                `${minutes}:${seconds.toString().padStart(2, '0')}`;
-
-            // Warning when time is running out
-            if (timeRemaining <= 60) {
-                document.getElementById('timer').classList.add('text-red-400');
-            } else if (timeRemaining <= 300) {
-                document.getElementById('timer').classList.add('text-yellow-300');
-            }
         }
 
         // Question navigation
@@ -532,6 +732,27 @@
             if (currentQuestionIndex > 0) {
                 goToQuestion(currentQuestionIndex - 1);
             }
+        }
+
+        // ✅ FIX: status "terjawab" di klien mengikuti logika server/Blade
+        // (nilai benar-benar terisi), bukan sekadar keberadaan baris Answer.
+        const NAV_ANSWERED_CLASSES = ['bg-slate-700', 'text-white', 'hover:bg-slate-800'];
+        const NAV_UNANSWERED_CLASSES = ['bg-gray-200', 'text-gray-700', 'hover:bg-gray-300'];
+
+        function isFilledAnswer(value) {
+            if (value === undefined || value === null) {
+                return false;
+            }
+            if (typeof value === 'string') {
+                return value.trim() !== '';
+            }
+            if (Array.isArray(value)) {
+                return value.some(item => isFilledAnswer(item));
+            }
+            if (typeof value === 'object') {
+                return Object.values(value).some(item => isFilledAnswer(item));
+            }
+            return true;
         }
 
         // Save answer
@@ -594,13 +815,23 @@
                     }
 
                     const navBtn = document.querySelector(`.nav-btn[data-question-index="${questionIndex}"]`);
+                    const wasAnswered = navBtn ? navBtn.dataset.answered === '1' : false;
+                    const nowAnswered = isFilledAnswer(answerData);
+
                     if (navBtn) {
-                        navBtn.classList.remove('bg-gray-200', 'text-gray-700');
-                        navBtn.classList.add('bg-green-500', 'text-white');
+                        // Hapus SEMUA class state agar tidak ada class ganda/tersisa,
+                        // lalu pasang hanya state yang berlaku (gelap = terjawab).
+                        navBtn.classList.remove(...NAV_ANSWERED_CLASSES, ...NAV_UNANSWERED_CLASSES);
+                        navBtn.classList.add(...(nowAnswered ? NAV_ANSWERED_CLASSES : NAV_UNANSWERED_CLASSES));
+                        navBtn.dataset.answered = nowAnswered ? '1' : '0';
                     }
 
                     if (typeof data.answered_count !== 'undefined') {
                         answeredCount = data.answered_count;
+                    } else if (wasAnswered !== nowAnswered) {
+                        // Fallback bila server tidak mengirim answered_count.
+                        answeredCount = Math.max(0, Math.min(totalQuestions,
+                            answeredCount + (nowAnswered ? 1 : -1)));
                     }
 
                     if (answeredCountEl) {
@@ -615,11 +846,23 @@
 
         // Submit exam
         function confirmSubmit() {
+            if (isSubmitting) {
+                return;
+            }
+
             const unanswered = totalQuestions - answeredCount;
 
             let message = '{{ __('Are you sure you want to submit the exam?') }}';
             if (unanswered > 0) {
                 message += ` Masih ada ${unanswered} soal yang belum dijawab.`;
+            }
+
+            // Swal bisa gagal dimuat (CDN offline) → fallback ke confirm().
+            if (!window.Swal) {
+                if (window.confirm(message)) {
+                    submitExam();
+                }
+                return;
             }
 
             Swal.fire({
@@ -638,26 +881,71 @@
             });
         }
 
-        function submitExam() {
-            clearInterval(timerInterval);
-            timerInterval = null;
+        function stopTimers() {
+            if (timerInterval) {
+                clearInterval(timerInterval);
+                timerInterval = null;
+            }
+            if (resyncInterval) {
+                clearInterval(resyncInterval);
+                resyncInterval = null;
+            }
             if (timerSyncRetryTimer) {
                 clearTimeout(timerSyncRetryTimer);
                 timerSyncRetryTimer = null;
             }
-            document.getElementById('submit-form').submit();
         }
 
+        // ✅ FIX: guard double-submit — submit hanya sekali.
+        function submitExam() {
+            if (isSubmitting) {
+                return;
+            }
+            isSubmitting = true;
+            stopTimers();
+
+            const form = document.getElementById('submit-form');
+            if (form) {
+                form.submit();
+            } else {
+                // Last resort: jangan diam bila form tidak ditemukan.
+                window.location.reload();
+            }
+        }
+
+        // ✅ FIX: auto-submit TIDAK boleh bergantung pada SweetAlert.
+        // Swal dipakai bila tersedia; selalu ada fallback submit via setTimeout.
         function autoSubmit(reason) {
-            Swal.fire({
-                title: reason,
-                text: '{{ __('The exam will be submitted automatically.') }}',
-                icon: 'info',
-                timer: 3000,
-                showConfirmButton: false
-            }).then(() => {
+            if (isSubmitting || autoSubmitTriggered) {
+                return;
+            }
+            autoSubmitTriggered = true;
+            stopTimers();
+
+            // Pengaman: submit apa pun yang terjadi setelah 3 detik.
+            setTimeout(submitExam, 3000);
+
+            if (window.Swal) {
+                try {
+                    Swal.fire({
+                        title: reason,
+                        text: '{{ __('The exam will be submitted automatically.') }}',
+                        icon: 'info',
+                        timer: 3000,
+                        showConfirmButton: false,
+                        allowOutsideClick: false
+                    }).then(() => {
+                        submitExam();
+                    }).catch(() => {
+                        submitExam();
+                    });
+                } catch (e) {
+                    console.error('Swal failed, submitting directly:', e);
+                    submitExam();
+                }
+            } else {
                 submitExam();
-            });
+            }
         }
 
         // Anti-cheat: Fullscreen
@@ -1066,6 +1354,25 @@
                 }, 5000);
             }
         }
+
+        // Saat tab kembali aktif, hitung ulang dari deadline & resync ke server.
+        // setTimeout/setInterval di-throttle saat background, deadline tetap akurat.
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden || isSubmitting) {
+                return;
+            }
+
+            timeRemaining = computeRemainingSeconds();
+            updateTimerDisplay();
+
+            if (timeRemaining <= 0) {
+                verifyTimeUpAndSubmit('Waktu habis!');
+                return;
+            }
+
+            // Selaraskan dengan server tanpa memblokir tampilan.
+            resyncTimer();
+        });
 
         // Initialize
         initTimer();
