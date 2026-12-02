@@ -158,6 +158,187 @@ class Question extends Model
     }
 
     /**
+     * Petakan sebuah nilai (id opsi, huruf A-F, atau teks opsi) ke id opsi.
+     *
+     * Urutan prioritas:
+     * 1. null / '' -> null
+     * 2. persis sama dengan salah satu options[*]['id'] -> id tersebut
+     * 3. huruf A-F dan ada opsi dengan id tersebut -> huruf uppercase
+     * 4. cocok dengan options[*]['text'] (trim + mb_strtolower) -> id opsi
+     * 5. tidak cocok -> null
+     *
+     * Tahan terhadap options berupa list string polos (["Jakarta", ...])
+     * maupun JSON ter-encode ganda (double-encoded).
+     *
+     * @param mixed $value
+     */
+    public function resolveOptionId($value): ?string
+    {
+        return self::resolveOptionIdFromOptions($value, $this->options);
+    }
+
+    /**
+     * Versi statis resolveOptionId() yang dapat dipakai model lain (mis. QuestionBank).
+     *
+     * @param mixed $value
+     * @param mixed $options
+     */
+    public static function resolveOptionIdFromOptions($value, $options): ?string
+    {
+        $value = self::unwrapScalar($value);
+
+        if ($value === null) {
+            return null;
+        }
+
+        if (is_bool($value)) {
+            $value = $value ? 'true' : 'false';
+        }
+
+        if (is_int($value) || is_float($value)) {
+            $value = (string) $value;
+        }
+
+        if (!is_string($value)) {
+            return null;
+        }
+
+        $value = trim($value);
+
+        if ($value === '') {
+            return null;
+        }
+
+        $normalized = self::normalizeOptionsList($options);
+
+        if (empty($normalized)) {
+            return null;
+        }
+
+        // 2. Persis sama dengan id opsi.
+        foreach ($normalized as $option) {
+            if ($option['id'] === $value) {
+                return $option['id'];
+            }
+        }
+
+        // 3. Huruf A-F yang memang dipakai sebagai id opsi.
+        if (preg_match('/^[A-Fa-f]$/', $value) === 1) {
+            $upper = strtoupper($value);
+
+            foreach ($normalized as $option) {
+                if ($option['id'] === $upper) {
+                    return $upper;
+                }
+            }
+        }
+
+        // 4. Cocok dengan teks opsi.
+        $needle = mb_strtolower($value);
+
+        foreach ($normalized as $option) {
+            if (mb_strtolower($option['text']) === $needle) {
+                return $option['id'];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Kembalikan teks opsi untuk sebuah nilai (id/huruf/teks) untuk tampilan review.
+     *
+     * @param mixed $value
+     */
+    public function resolveOptionText($value): ?string
+    {
+        $value = self::unwrapScalar($value);
+
+        if ($value === null) {
+            return null;
+        }
+
+        if (is_bool($value)) {
+            return $value ? 'true' : 'false';
+        }
+
+        if (!is_scalar($value)) {
+            return null;
+        }
+
+        $text = trim((string) $value);
+
+        if ($text === '') {
+            return null;
+        }
+
+        $id = self::resolveOptionIdFromOptions($text, $this->options);
+
+        if ($id !== null) {
+            foreach (self::normalizeOptionsList($this->options) as $option) {
+                if ($option['id'] === $id) {
+                    return $option['text'];
+                }
+            }
+        }
+
+        // Bukan opsi (mis. jawaban short_answer): kembalikan nilai apa adanya.
+        return $text;
+    }
+
+    /**
+     * Normalisasi nilai jawaban ke bentuk yang disimpan di tabel answers.
+     *
+     * - mcq_single/mcq_multiple/true_false -> id opsi / 'true'|'false'
+     * - matching/essay/short_answer -> apa adanya
+     *
+     * @param mixed $value
+     * @return mixed
+     */
+    public function normalizeAnswerForStorage($value)
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        if ($this->type === 'mcq_single') {
+            $id = $this->resolveOptionId($value);
+
+            return $id ?? $value;
+        }
+
+        if ($this->type === 'mcq_multiple') {
+            $values = is_array($value) ? $value : [$value];
+            $mapped = [];
+
+            foreach ($values as $item) {
+                $item = is_array($item) ? ($item['id'] ?? $item['text'] ?? null) : $item;
+
+                if ($item === null || $item === '') {
+                    continue;
+                }
+
+                $id = $this->resolveOptionId($item);
+                $mapped[] = $id ?? $item;
+            }
+
+            return $mapped === [] ? $value : array_values(array_unique($mapped));
+        }
+
+        if ($this->type === 'true_false') {
+            $normalized = self::normalizeBooleanAnswer($value);
+
+            if ($normalized === null) {
+                return $value;
+            }
+
+            return $normalized ? 'true' : 'false';
+        }
+
+        return $value;
+    }
+
+    /**
      * Check if answer is correct
      *
      * @param mixed $userAnswer
@@ -170,64 +351,111 @@ class Question extends Model
             return false;
         }
 
-        if ($this->type === 'mcq_single') {
+        return match ($this->type) {
+            'mcq_single' => $this->checkMcqSingleAnswer($userAnswer),
+            'mcq_multiple' => $this->checkMcqMultipleAnswer($userAnswer),
+            'matching' => $this->checkMatchingAnswer($userAnswer),
+            'true_false' => $this->checkTrueFalseAnswer($userAnswer),
+            'short_answer' => $this->checkShortAnswerAnswer($userAnswer),
+            default => false,
+        };
+    }
+
+    /**
+     * @param mixed $userAnswer
+     */
+    protected function checkMcqSingleAnswer($userAnswer): bool
+    {
+        $correct = self::unwrapScalar($this->correct_answer);
+        $user = self::unwrapScalar($userAnswer);
+
+        if ($correct === null || $user === null) {
+            return false;
+        }
+
+        $correctId = $this->resolveOptionId($correct);
+        $userId = $this->resolveOptionId($user);
+
+        if ($correctId !== null && $userId !== null) {
+            return $correctId === $userId;
+        }
+
+        // Fallback agar data yang tidak memiliki options tetap dinilai seperti dulu.
+        return mb_strtolower(trim((string) $user)) === mb_strtolower(trim((string) $correct));
+    }
+
+    /**
+     * @param mixed $userAnswer
+     */
+    protected function checkMcqMultipleAnswer($userAnswer): bool
+    {
+        // Kunci utama ada di correct_answer_multiple, namun sebagian data
+        // (termasuk form admin/guru) menyimpan kunci di correct_answer.
+        $correct = $this->correct_answer_multiple;
+
+        if (empty($correct)) {
             $correct = $this->correct_answer;
-
-            // Beberapa data lama menyimpan kunci single sebagai array ['A'].
-            if (is_array($correct)) {
-                $correct = $correct[array_key_first($correct)] ?? null;
-            }
-
-            $user = is_array($userAnswer)
-                ? ($userAnswer[array_key_first($userAnswer)] ?? null)
-                : $userAnswer;
-
-            if ($correct === null || $user === null) {
-                return false;
-            }
-
-            return (string) $user === (string) $correct;
         }
 
-        if ($this->type === 'mcq_multiple') {
-            // Kunci utama ada di correct_answer_multiple, namun sebagian data
-            // (termasuk form admin/guru) menyimpan kunci di correct_answer.
-            // Fallback ke correct_answer agar jawaban benar tidak dinilai salah.
-            $correct = $this->correct_answer_multiple;
+        $correct = is_array($correct) ? $correct : ($correct === null ? [] : (array) $correct);
+        $user = is_array($userAnswer) ? $userAnswer : ($userAnswer === null ? [] : (array) $userAnswer);
 
-            if (empty($correct)) {
-                $correct = $this->correct_answer;
+        $normalize = function (array $values): array {
+            $mapped = [];
+
+            foreach ($values as $value) {
+                if (is_array($value)) {
+                    $value = $value['id'] ?? $value['text'] ?? null;
+                }
+
+                if ($value === null || $value === '') {
+                    continue;
+                }
+
+                $id = $this->resolveOptionId($value);
+                $mapped[] = $id ?? strtoupper(trim((string) $value));
             }
 
-            $correct = is_array($correct) ? $correct : (array) $correct;
-            $user = is_array($userAnswer) ? $userAnswer : (array) $userAnswer;
+            sort($mapped);
 
-            $normalize = static fn ($values) => collect($values)
-                ->map(static fn ($value) => strtoupper(trim((string) $value)))
-                ->sort()
-                ->values()
-                ->all();
+            return array_values(array_unique($mapped));
+        };
 
-            return $normalize($user) === $normalize($correct);
+        return $normalize($user) === $normalize($correct);
+    }
+
+    /**
+     * @param mixed $userAnswer
+     */
+    protected function checkMatchingAnswer($userAnswer): bool
+    {
+        if (!is_array($userAnswer) || $userAnswer === []) {
+            return false;
         }
 
-        if ($this->type === 'matching') {
-            if (!is_array($userAnswer)) {
-                return false;
-            }
+        $pairs = $this->pairs ?? [];
 
-            // Check if all pairs are correctly matched
-            $correctPairs = collect($this->pairs ?? []);
+        if (empty($pairs)) {
+            return false;
+        }
+
+        // Deteksi format lama [{left, right}, ...].
+        $isLegacyFormat = false;
+        foreach ($userAnswer as $item) {
+            if (is_array($item) && (array_key_exists('left', $item) || array_key_exists('right', $item))) {
+                $isLegacyFormat = true;
+                break;
+            }
+        }
+
+        if ($isLegacyFormat) {
             $userPairs = collect($userAnswer);
 
-            if ($correctPairs->isEmpty()) {
-                return false;
-            }
-
-            foreach ($correctPairs as $correctPair) {
+            foreach (collect($pairs) as $correctPair) {
                 if (!is_array($correctPair)) {
                     continue;
                 }
+
                 $match = $userPairs->first(function ($userPair) use ($correctPair) {
                     return is_array($userPair)
                         && ($userPair['left'] ?? '') === ($correctPair['left'] ?? '')
@@ -242,7 +470,203 @@ class Question extends Model
             return true;
         }
 
+        // Format UI nyata: {pairIndex: rightText}.
+        foreach ($pairs as $index => $pair) {
+            if (!is_array($pair)) {
+                continue;
+            }
+
+            $expected = $pair['right'] ?? null;
+
+            if ($expected === null) {
+                continue;
+            }
+
+            if (!array_key_exists($index, $userAnswer) && !array_key_exists((string) $index, $userAnswer)) {
+                return false;
+            }
+
+            $given = $userAnswer[$index] ?? $userAnswer[(string) $index] ?? null;
+
+            if (is_array($given)) {
+                return false;
+            }
+
+            if (mb_strtolower(trim((string) $given)) !== mb_strtolower(trim((string) $expected))) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @param mixed $userAnswer
+     */
+    protected function checkTrueFalseAnswer($userAnswer): bool
+    {
+        $correct = self::normalizeBooleanAnswer(self::unwrapScalar($this->correct_answer));
+        $user = self::normalizeBooleanAnswer(self::unwrapScalar($userAnswer));
+
+        if ($correct === null || $user === null) {
+            return false;
+        }
+
+        return $correct === $user;
+    }
+
+    /**
+     * @param mixed $userAnswer
+     */
+    protected function checkShortAnswerAnswer($userAnswer): bool
+    {
+        $user = self::unwrapScalar($userAnswer);
+
+        if ($user === null) {
+            return false;
+        }
+
+        $userNormalized = mb_strtolower(trim((string) $user));
+
+        $alternatives = is_array($this->correct_answer)
+            ? $this->correct_answer
+            : [$this->correct_answer];
+
+        foreach ($alternatives as $alternative) {
+            $alternative = self::unwrapScalar($alternative);
+
+            if ($alternative === null) {
+                continue;
+            }
+
+            if (mb_strtolower(trim((string) $alternative)) === $userNormalized) {
+                return true;
+            }
+        }
+
         return false;
+    }
+
+    /**
+     * Normalisasi jawaban boolean/string ('true'/'false'/'1'/'0'/'benar'/'salah').
+     *
+     * @param mixed $value
+     */
+    protected static function normalizeBooleanAnswer($value): ?bool
+    {
+        if (is_bool($value)) {
+            return $value;
+        }
+
+        if ($value === 1 || $value === 1.0) {
+            return true;
+        }
+
+        if ($value === 0 || $value === 0.0) {
+            return false;
+        }
+
+        if (!is_scalar($value)) {
+            return null;
+        }
+
+        return match (mb_strtolower(trim((string) $value))) {
+            'true', '1', 'benar', 't', 'yes', 'ya' => true,
+            'false', '0', 'salah', 'f', 'no', 'tidak' => false,
+            default => null,
+        };
+    }
+
+    /**
+     * Ambil nilai skalar pertama dari array (data lama kadang membungkus jawaban).
+     *
+     * @param mixed $value
+     * @return mixed
+     */
+    protected static function unwrapScalar($value)
+    {
+        $guard = 0;
+
+        while (is_array($value) && $guard < 5) {
+            $key = array_key_first($value);
+
+            if ($key === null) {
+                return null;
+            }
+
+            $value = $value[$key];
+            $guard++;
+        }
+
+        return $value;
+    }
+
+    /**
+     * Normalisasi options menjadi list [{id, text}] yang tahan data lama.
+     *
+     * @param mixed $options
+     * @return array<int, array{id: string, text: string}>
+     */
+    protected static function normalizeOptionsList($options): array
+    {
+        $decoded = $options;
+        $guard = 0;
+
+        // Unwrap JSON ter-encode ganda (maks 5 iterasi).
+        while (is_string($decoded) && $guard < 5) {
+            $trimmed = trim($decoded);
+
+            if ($trimmed === '') {
+                break;
+            }
+
+            $next = json_decode($decoded, true);
+
+            if ($next === null && json_last_error() !== JSON_ERROR_NONE) {
+                break;
+            }
+
+            $decoded = $next;
+            $guard++;
+        }
+
+        if (!is_array($decoded)) {
+            return [];
+        }
+
+        $result = [];
+
+        // Peta asosiatif {"A": "Jakarta", ...}.
+        if (array_keys($decoded) !== range(0, count($decoded) - 1)) {
+            foreach ($decoded as $key => $option) {
+                if (is_array($option)) {
+                    $id = isset($option['id']) ? (string) $option['id'] : strtoupper((string) $key);
+                    $text = isset($option['text']) ? (string) $option['text'] : $id;
+                } else {
+                    $id = strtoupper((string) $key);
+                    $text = (string) $option;
+                }
+
+                $result[] = ['id' => $id, 'text' => $text];
+            }
+
+            return $result;
+        }
+
+        foreach ($decoded as $index => $option) {
+            if (is_array($option)) {
+                $id = isset($option['id']) ? (string) $option['id'] : chr(65 + (int) $index);
+                $text = isset($option['text']) ? (string) $option['text'] : $id;
+            } else {
+                // List string polos: index dipetakan ke huruf A, B, C, ...
+                $id = chr(65 + (int) $index);
+                $text = (string) $option;
+            }
+
+            $result[] = ['id' => $id, 'text' => $text];
+        }
+
+        return $result;
     }
 
     /**

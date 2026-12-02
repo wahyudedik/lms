@@ -548,9 +548,12 @@ test('grading e2e: soal hasil import yang di-clone ke ujian bernilai benar (buka
     expect($question->fresh()->checkAnswer('A'))->toBeTrue();
     expect($question->fresh()->checkAnswer('B'))->toBeFalse();
 
-    // Jawaban berupa TEKS opsi tidak lagi menjadi representasi jawaban yang dinilai
-    // (dulu teks inilah yang dikirim form sehingga selalu salah).
-    expect($question->fresh()->checkAnswer('Jakarta'))->toBeFalse();
+    // Jawaban berupa TEKS opsi kini juga dinilai benar: form lama mengirim teks
+    // opsi sedangkan kunci berupa id, sehingga terjadi mismatch ruang nilai.
+    // Baseline bug lama mengunci 'Jakarta' => false; assertion diperbarui
+    // karena perilaku itu justru sumber bug "jawaban benar dinilai salah".
+    expect($question->fresh()->checkAnswer('Jakarta'))->toBeTrue();
+    expect($question->fresh()->checkAnswer('Bandung'))->toBeFalse();
 });
 
 test('import mcq_multiple menyimpan opsi id+text dan kunci multi-jawaban tetap huruf', function () {

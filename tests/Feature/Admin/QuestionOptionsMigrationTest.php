@@ -164,10 +164,13 @@ test('correct_answer berbentuk teks opsi disinkronkan ke id opsi', function () {
         'updated_at' => now(),
     ]);
 
-    // Sebelum migration: radio button mengirim "A", kunci masih teks.
+    // Sebelum migration: kunci masih teks ('Jakarta') dan opsi masih list string.
+    // Grading sekarang memetakan id huruf <-> teks opsi, sehingga jawaban "A"
+    // maupun "Jakarta" sama-sama dinilai benar (dulu "A" salah -> bug produksi).
     $before = Question::find($id);
-    expect($before->checkAnswer('A'))->toBeFalse();
+    expect($before->checkAnswer('A'))->toBeTrue();
     expect($before->checkAnswer('Jakarta'))->toBeTrue();
+    expect($before->checkAnswer('B'))->toBeFalse();
 
     runQuestionOptionsFixMigration();
 

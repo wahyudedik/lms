@@ -109,13 +109,29 @@
                                             : json_decode($question->options, true);
                                     @endphp
                                     @foreach ($options as $key => $option)
+                                        @php
+                                            // Dukung opsi [{id, text}] maupun list string lama.
+                                            if (is_array($option)) {
+                                                $optionValue =
+                                                    $option['text'] ?? ($option['id'] ?? json_encode($option));
+                                                $optionAnswer = $option['id'] ?? $optionValue;
+                                                $optionLabel = isset($option['id'])
+                                                    ? (string) $option['id']
+                                                    : chr(65 + (int) $key);
+                                            } else {
+                                                $optionValue = $option;
+                                                $optionAnswer = $key;
+                                                $optionLabel = chr(65 + (int) $key);
+                                            }
+                                        @endphp
                                         <label
                                             class="flex items-center gap-3 p-3 border rounded-lg cursor-pointer hover:bg-gray-50 transition-colors answer-option">
                                             <input type="radio" name="answer[{{ $question->id }}]"
-                                                value="{{ $key }}"
-                                                {{ isset($existingAnswers[$question->id]) && $existingAnswers[$question->id] == $key ? 'checked' : '' }}
+                                                value="{{ $optionAnswer }}"
+                                                {{ isset($existingAnswers[$question->id]) && $existingAnswers[$question->id] == $optionAnswer ? 'checked' : '' }}
                                                 class="w-4 h-4 text-indigo-600">
-                                            <span class="text-gray-700">{{ $option }}</span>
+                                            <span class="text-gray-700">{{ $optionLabel }}.
+                                                {{ $optionValue }}</span>
                                         </label>
                                     @endforeach
                                 @elseif($question->type === 'true_false')

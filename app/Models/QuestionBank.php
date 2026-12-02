@@ -218,10 +218,97 @@ class QuestionBank extends Model
     }
 
     /**
+     * Kunci mcq_single bank soal yang sudah dipetakan ke id opsi (bila mungkin).
+     *
+     * @return mixed
+     */
+    protected function resolveCorrectAnswerForExam()
+    {
+        $correct = $this->correct_answer;
+
+        // correct_answer bank soal adalah kolom string; data lama kadang
+        // menyimpan JSON-encoded atau array.
+        if (is_string($correct)) {
+            $decoded = json_decode($correct, true);
+
+            if (is_string($decoded)) {
+                $correct = $decoded;
+            } elseif (is_array($decoded) && $decoded !== []) {
+                $correct = reset($decoded);
+            }
+        } elseif (is_array($correct)) {
+            $correct = $correct === [] ? null : reset($correct);
+        }
+
+        if ($correct === null || ! is_scalar($correct)) {
+            return $this->correct_answer;
+        }
+
+        $id = Question::resolveOptionIdFromOptions($correct, $this->options);
+
+        return $id ?? $this->correct_answer;
+    }
+
+    /**
+     * Kunci mcq_multiple bank soal yang sudah dipetakan ke daftar id opsi.
+     *
+     * @return array<int, mixed>|null
+     */
+    protected function correctAnswerMultipleResolved(): ?array
+    {
+        $answers = $this->correct_answer_multiple;
+
+        if (empty($answers)) {
+            // Sebagian data menyimpan kunci multi di correct_answer.
+            $answers = $this->correct_answer;
+
+            if (is_string($answers)) {
+                $decoded = json_decode($answers, true);
+
+                if (is_array($decoded)) {
+                    $answers = $decoded;
+                } elseif (str_contains($answers, ',')) {
+                    $answers = array_map('trim', explode(',', $answers));
+                } elseif (trim($answers) !== '') {
+                    $answers = [$answers];
+                }
+            }
+        }
+
+        if (empty($answers)) {
+            return null;
+        }
+
+        $answers = is_array($answers) ? $answers : [$answers];
+        $resolved = [];
+
+        foreach ($answers as $answer) {
+            if (is_array($answer)) {
+                $answer = $answer['id'] ?? $answer['text'] ?? null;
+            }
+
+            if ($answer === null || $answer === '' || ! is_scalar($answer)) {
+                continue;
+            }
+
+            $resolved[] = Question::resolveOptionIdFromOptions($answer, $this->options)
+                ?? strtoupper(trim((string) $answer));
+        }
+
+        $resolved = array_values(array_unique($resolved));
+
+        return $resolved === [] ? null : $resolved;
+    }
+
+    /**
      * Clone this question to an exam
      */
-    public function cloneToExam(int $examId, int $order = null, float $points = null): Question
+    public function cloneToExam(int $examId, ?int $order = null, ?float $points = null): Question
     {
+        // Normalisasi kunci MCQ ke id opsi saat menyalin, agar format teks opsi
+        // pada bank soal lama tidak menularkan bug "jawaban benar dinilai salah".
+        $correctAnswer = $this->resolveCorrectAnswerForExam();
+
         $questionData = [
             'exam_id' => $examId,
             'question_bank_id' => $this->id,
@@ -237,12 +324,12 @@ class QuestionBank extends Model
             // - mcq_multiple: correct_answer_multiple is array in bank → store in correct_answer_multiple
             // - matching: pairs double as correct answer
             'correct_answer' => match ($this->type) {
-                'mcq_single'   => $this->correct_answer,
+                'mcq_single'   => $correctAnswer,
                 'mcq_multiple' => null,
                 'matching'     => $this->pairs,
                 default        => null,
             },
-            'correct_answer_multiple' => $this->type === 'mcq_multiple' ? $this->correct_answer_multiple : null,
+            'correct_answer_multiple' => $this->type === 'mcq_multiple' ? $this->correctAnswerMultipleResolved() : null,
             'pairs' => $this->pairs,
             'essay_grading_mode' => $this->essay_grading_mode ?? 'manual',
             'essay_keywords' => $this->essay_keywords,

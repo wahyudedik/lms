@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Controllers\Concerns\NormalizesExamAnswers;
 use App\Models\Answer;
 use App\Models\Exam;
 use App\Models\ExamAttempt;
@@ -12,6 +13,8 @@ use Illuminate\Validation\Rule;
 
 class ExamAttemptController extends Controller
 {
+    use NormalizesExamAnswers;
+
     /**
      * Start a new exam attempt
      */
@@ -143,10 +146,20 @@ class ExamAttemptController extends Controller
             'answer' => 'nullable',
         ]);
 
-        $answer = Answer::where('attempt_id', $attempt->id)
+        $answer = Answer::with('question')
+            ->where('attempt_id', $attempt->id)
             ->where('question_id', $validated['question_id'])
             ->firstOrFail();
-        $answer->update(['answer' => $validated['answer']]);
+
+        // Normalisasi ke id opsi untuk MCQ/true_false agar cocok dengan kunci
+        // (data lama bisa berisi teks opsi / format berbeda).
+        $answerValue = $validated['answer'] ?? null;
+
+        if ($answer->question) {
+            $answerValue = $this->normalizeAnswerValue($answer->question, $answerValue);
+        }
+
+        $answer->update(['answer' => $answerValue]);
 
         $attempt->load('answers.question');
         $answeredCount = $attempt->answers->filter(function (Answer $ans) {
@@ -212,6 +225,10 @@ class ExamAttemptController extends Controller
             $attempt->time_spent = $attempt->started_at->diffInSeconds($attempt->submitted_at);
             $attempt->save();
         }
+
+        // Normalisasi jawaban yang tersimpan sebelum deploy (autosave lama)
+        // agar tidak salah dinilai.
+        $this->normalizeAttemptAnswers($attempt);
 
         $attempt->autoGrade();
 

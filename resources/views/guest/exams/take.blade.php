@@ -102,6 +102,10 @@
                                                         $optionValue = $option;
                                                         $optionId = $option;
                                                     }
+                                                    // Label huruf mengikuti id opsi asli (konsisten dengan value).
+                                                    $optionLabel = is_array($option) && isset($option['id'])
+                                                        ? (string) $option['id']
+                                                        : chr(65 + (int) $optIndex);
                                                 @endphp
                                                 <label
                                                     class="flex items-start p-4 border-2 rounded-lg cursor-pointer hover:bg-blue-50 transition {{ $savedAnswer && $savedAnswer->answer == $optionId ? 'border-blue-500 bg-blue-50' : 'border-gray-200' }}">
@@ -109,7 +113,7 @@
                                                         value="{{ $optionId }}"
                                                         {{ $savedAnswer && $savedAnswer->answer == $optionId ? 'checked' : '' }}
                                                         class="mt-1 mr-3" onchange="saveAnswer({{ $question->id }})">
-                                                    <span class="text-gray-900">{{ chr(65 + $optIndex) }}.
+                                                    <span class="text-gray-900">{{ $optionLabel }}.
                                                         {{ $optionValue }}</span>
                                                 </label>
                                             @endforeach
@@ -135,6 +139,10 @@
                                                         $optionValue = $option;
                                                         $optionId = $option;
                                                     }
+                                                    // Label huruf mengikuti id opsi asli (konsisten dengan value).
+                                                    $optionLabel = is_array($option) && isset($option['id'])
+                                                        ? (string) $option['id']
+                                                        : chr(65 + (int) $optIndex);
                                                 @endphp
                                                 <label
                                                     class="flex items-start p-4 border-2 rounded-lg cursor-pointer hover:bg-blue-50 transition {{ in_array($optionId, $savedAnswers ?? []) ? 'border-blue-500 bg-blue-50' : 'border-gray-200' }}">
@@ -142,7 +150,7 @@
                                                         value="{{ $optionId }}"
                                                         {{ in_array($optionId, $savedAnswers ?? []) ? 'checked' : '' }}
                                                         class="mt-1 mr-3" onchange="saveAnswer({{ $question->id }})">
-                                                    <span class="text-gray-900">{{ chr(65 + $optIndex) }}.
+                                                    <span class="text-gray-900">{{ $optionLabel }}.
                                                         {{ $optionValue }}</span>
                                                 </label>
                                             @endforeach

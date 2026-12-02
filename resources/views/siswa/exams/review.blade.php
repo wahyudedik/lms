@@ -216,12 +216,16 @@
                                         @else
                                             <ul class="list-disc list-inside">
                                                 @foreach ($userAnswers as $ans)
-                                                    <li>{{ $ans }}</li>
+                                                    <li>{{ $question->resolveOptionText($ans) ?? $ans }}</li>
                                                 @endforeach
                                             </ul>
                                         @endif
                                     @else
-                                        {{ $answer->answer ?: __('Not answered') }}
+                                        @php
+                                            // Tampilkan teks opsi (bukan huruf id mentah) bila memungkinkan.
+                                            $userAnswerDisplay = $question->resolveOptionText($answer->answer);
+                                        @endphp
+                                        {{ $answer->answer ? $userAnswerDisplay ?? $answer->answer : __('Not answered') }}
                                     @endif
                                 </div>
                             </div>
@@ -255,21 +259,29 @@
                                         @elseif ($question->type === 'mcq_multiple')
                                             @php
                                                 $correctAnswers = $question->correct_answer_multiple ?? [];
+                                                if (empty($correctAnswers)) {
+                                                    $correctAnswers = is_array($question->correct_answer)
+                                                        ? $question->correct_answer
+                                                        : ($question->correct_answer !== null
+                                                            ? [$question->correct_answer]
+                                                            : []);
+                                                }
                                             @endphp
                                             @if (!empty($correctAnswers))
                                                 <ul class="list-disc list-inside">
                                                     @foreach ($correctAnswers as $ans)
-                                                        <li class="text-green-700 font-medium">{{ $ans }}</li>
+                                                        <li class="text-green-700 font-medium">
+                                                            {{ $question->resolveOptionText($ans) ?? $ans }}</li>
                                                     @endforeach
                                                 </ul>
                                             @else
                                                 <span
-                                                    class="text-gray-500 italic">{{ __('No correct answers provided.') }}
-                                                    {{ __('determined') }}</span>
+                                                    class="text-gray-500 italic">{{ __('No correct answers provided.') }}</span>
                                             @endif
                                         @else
-                                            <span
-                                                class="text-green-700 font-medium">{{ $question->correct_answer_single ?? __('Not determined') }}</span>
+                                            <span class="text-green-700 font-medium">
+                                                {{ $question->resolveOptionText($question->correct_answer) ?? ($question->correct_answer ?? __('Not determined')) }}
+                                            </span>
                                         @endif
                                     </div>
                                 </div>

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Controllers\Concerns\NormalizesExamAnswers;
 use App\Models\Answer;
 use App\Models\Exam;
 use App\Models\ExamAttempt;
@@ -12,6 +13,8 @@ use Illuminate\Support\Str;
 
 class GuestExamController extends Controller
 {
+    use NormalizesExamAnswers;
+
     /**
      * Show token entry page
      */
@@ -226,13 +229,22 @@ class GuestExamController extends Controller
             ], 400);
         }
 
-        $answer = Answer::updateOrCreate(
+        $answerValue = $request->answer;
+
+        // Normalisasi ke id opsi untuk MCQ/true_false (sama seperti sisi siswa).
+        $question = $attempt->exam->questions->firstWhere('id', (int) $request->question_id);
+
+        if ($question) {
+            $answerValue = $this->normalizeAnswerValue($question, $answerValue);
+        }
+
+        Answer::updateOrCreate(
             [
                 'attempt_id' => $attempt->id, // ✅ Fixed: Changed from exam_attempt_id to attempt_id
                 'question_id' => $request->question_id,
             ],
             [
-                'answer' => $request->answer,
+                'answer' => $answerValue,
             ]
         );
 
@@ -261,6 +273,9 @@ class GuestExamController extends Controller
             return redirect()->route('guest.exams.review', $attempt->id)
                 ->with('info', 'Ujian sudah selesai!');
         }
+
+        // Normalisasi jawaban yang tersimpan sebelum deploy (autosave lama).
+        $this->normalizeAttemptAnswers($attempt);
 
         // Use submit() method which handles status correctly
         // ✅ Fixed: Changed from status 'completed' to use submit() method
