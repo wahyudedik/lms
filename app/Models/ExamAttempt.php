@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -102,6 +103,11 @@ class ExamAttempt extends Model
         'shuffled_question_ids',
         'ip_address',
         'user_agent',
+        'paused_at',
+        'paused_seconds',
+        'resume_count',
+        'blocked_incident_id',
+        'auto_submitted_reason',
     ];
 
     protected $casts = [
@@ -116,6 +122,29 @@ class ExamAttempt extends Model
         'multiple_screen_detections' => 'integer',
         'inactivity_triggers' => 'integer',
         'key_blocks' => 'integer',
+        'paused_at' => 'datetime',
+        'paused_seconds' => 'integer',
+        'resume_count' => 'integer',
+        'blocked_incident_id' => 'integer',
+    ];
+
+    /** Pelanggaran berat → SELALU pause + block (tidak bergantung setting). */
+    public const HEAVY_VIOLATIONS = [
+        'tab_switch_threshold',
+        'window_blur_threshold',
+        'multiple_screens_detection',
+        'inactivity_threshold',
+    ];
+
+    /** Pelanggaran ringan → warning + counter, tidak pause, tidak submit. */
+    public const LIGHT_VIOLATIONS = ['fullscreen_exit_warning', 'key_block_warning'];
+
+    /** Peta incident type → kolom counter yang di-reset saat resume. */
+    public const COUNTER_BY_INCIDENT_TYPE = [
+        'tab_switch_threshold' => 'tab_switches',
+        'window_blur_threshold' => 'window_blurs',
+        'multiple_screens_detection' => 'multiple_screen_detections',
+        'inactivity_threshold' => 'inactivity_triggers',
     ];
 
     /**
@@ -132,6 +161,46 @@ class ExamAttempt extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    /**
+     * Incident pemicu pause aktif pada attempt ini.
+     */
+    public function blockedIncident(): BelongsTo
+    {
+        return $this->belongsTo(CheatingIncident::class, 'blocked_incident_id');
+    }
+
+    /**
+     * Apakah attempt sedang dijeda karena pelanggaran (menunggu keputusan guru/admin)?
+     */
+    public function isPaused(): bool
+    {
+        return $this->status === 'paused' && $this->paused_at !== null;
+    }
+
+    /**
+     * Ambang pelanggaran efektif — SATU sumber kebenaran untuk seluruh pencatat.
+     *
+     * Urutan prioritas: setelan ujian → setelan global → default, lalu di-floor
+     * agar tidak pernah turun di bawah nilai minimum yang aman.
+     */
+    public function effectiveThreshold(string $type): int
+    {
+        $exam = $this->exam; // relasi; null-safe
+
+        return match ($type) {
+            'tab_switch' => max(3, (int) ($exam?->max_tab_switches
+                ?? Setting::get('anti_cheat_tab_switch_threshold', 3))),
+            'window_blur' => max(3, (int) ($exam?->max_window_blurs
+                ?? Setting::get('anti_cheat_window_blur_threshold', 3))),
+            'multiple_screen' => max(2, (int) ($exam?->max_multiple_screens
+                ?? Setting::get('max_multiple_screens', 2))),
+            'inactivity' => max(2, (int) Setting::get('max_inactivity_triggers', 3)),
+            'fullscreen_exit' => max(2, (int) Setting::get('anti_cheat_fullscreen_threshold', 3)),
+            'key_block' => max(3, (int) Setting::get('anti_cheat_key_block_threshold', 5)),
+            default => PHP_INT_MAX, // tipe tak dikenal → tidak pernah trigger
+        };
     }
 
     /**
@@ -296,6 +365,11 @@ class ExamAttempt extends Model
      */
     public function submit(): void
     {
+        // Submit manual tidak boleh membajak attempt yang sedang dijeda.
+        if ($this->status === 'paused') {
+            return;
+        }
+
         // Use atomic update to prevent double submission
         $updated = static::where('id', $this->id)
             ->where('status', 'in_progress')
@@ -312,9 +386,12 @@ class ExamAttempt extends Model
         // Reload to get updated data
         $this->refresh();
 
-        // Calculate time spent in seconds
+        // Calculate time spent in seconds (dikurangi total pause).
         if ($this->started_at && $this->submitted_at) {
-            $this->time_spent = $this->started_at->diffInSeconds($this->submitted_at);
+            $this->time_spent = max(
+                0,
+                $this->started_at->diffInSeconds($this->submitted_at) - (int) $this->paused_seconds
+            );
             $this->save();
         }
 
@@ -513,36 +590,29 @@ class ExamAttempt extends Model
         $this->violations = $violations;
         $this->save();
 
-        $autoSubmitted = false;
+        // Ambang efektif (min 3) — satu sumber kebenaran.
+        $threshold = $this->effectiveThreshold('tab_switch');
 
-        // ✅ FIX P1: looser minimum threshold (5). Exams may still configure a
-        // higher value, but a stored default of 3 must not end an exam after
-        // two accidental alt-tabs.
-        $maxTabSwitches = max(5, (int) ($this->exam->max_tab_switches ?? 5));
-
-        // Auto-submit if max tab switches exceeded (use atomic submit)
+        // Pelanggaran BERAT → pause (bukan submit).
         if (
             $this->exam->detect_tab_switch
-            && $this->tab_switches >= $maxTabSwitches
+            && $this->tab_switches >= $threshold
             && $this->status === 'in_progress'
         ) {
-            Log::warning('auto_submit', [
+            Log::warning('anti_cheat.tab_switch_threshold', [
                 'attempt_id' => $this->id,
-                'trigger' => 'tab_switch',
                 'count' => $this->tab_switches,
-                'max' => $maxTabSwitches,
+                'threshold' => $threshold,
             ]);
 
-            $this->submit(); // Submit uses atomic update, so it's safe
-            // ✅ FIX: Ujian tetap diakhiri, tetapi akun TIDAK diblokir otomatis.
-            // Pelanggaran hanya dicatat untuk ditinjau guru/admin.
-            $this->recordCheatingIncident('tab_switch_threshold', 'Terdeteksi kecurangan ujian (tab switch berlebih)', [
-                'max_tab_switches' => $maxTabSwitches,
-            ]);
-            $autoSubmitted = true;
+            return $this->applyHeavyViolation(
+                'tab_switch_threshold',
+                'Terdeteksi perpindahan tab berulang',
+                ['threshold' => $threshold]
+            );
         }
 
-        return $autoSubmitted;
+        return false;
     }
 
     /**
@@ -581,11 +651,18 @@ class ExamAttempt extends Model
     }
 
     /**
-     * Record fullscreen exit violation
+     * Record fullscreen exit violation (RINGAN: warning, tanpa pause/submit).
      */
-    public function recordFullscreenExit(): void
+    public function recordFullscreenExit(): bool
     {
+        $this->refresh();
+
+        if ($this->status !== 'in_progress') {
+            return false;
+        }
+
         $this->increment('fullscreen_exits');
+        $this->refresh();
 
         $violations = $this->violations ?? [];
         $violations[] = [
@@ -595,6 +672,16 @@ class ExamAttempt extends Model
 
         $this->violations = $violations;
         $this->save();
+
+        if (! $this->exam?->require_fullscreen) {
+            return false;
+        }
+
+        return $this->applyLightViolation(
+            'fullscreen_exit_warning',
+            'Keluar dari mode fullscreen berulang',
+            ['threshold' => $this->effectiveThreshold('fullscreen_exit')]
+        );
     }
 
     /**
@@ -626,32 +713,28 @@ class ExamAttempt extends Model
         $this->violations = $violations;
         $this->save();
 
-        $autoSubmitted = false;
+        $threshold = $this->effectiveThreshold('window_blur');
 
-        // ✅ FIX P1: minimum threshold of 5, honouring a higher exam setting.
-        $maxWindowBlurs = max(5, (int) ($this->exam->max_window_blurs ?? 5));
-
+        // Pelanggaran BERAT → pause (bukan submit).
         if (
             $this->exam->detect_window_blur
-            && $this->window_blurs >= $maxWindowBlurs
+            && $this->window_blurs >= $threshold
             && $this->status === 'in_progress'
         ) {
-            Log::warning('auto_submit', [
+            Log::warning('anti_cheat.window_blur_threshold', [
                 'attempt_id' => $this->id,
-                'trigger' => 'window_blur',
                 'count' => $this->window_blurs,
-                'max' => $maxWindowBlurs,
+                'threshold' => $threshold,
             ]);
 
-            $this->submit();
-            // ✅ FIX: Ujian tetap diakhiri, tetapi akun TIDAK diblokir otomatis.
-            $this->recordCheatingIncident('window_blur_threshold', 'Terdeteksi kecurangan ujian (keluar aplikasi / window blur berlebih)', [
-                'max_window_blurs' => $maxWindowBlurs,
-            ]);
-            $autoSubmitted = true;
+            return $this->applyHeavyViolation(
+                'window_blur_threshold',
+                'Terdeteksi keluar aplikasi / window blur berulang',
+                ['threshold' => $threshold]
+            );
         }
 
-        return $autoSubmitted;
+        return false;
     }
 
     /**
@@ -677,26 +760,22 @@ class ExamAttempt extends Model
         $this->violations = $violations;
         $this->save();
 
-        $autoSubmitted = false;
+        $threshold = $this->effectiveThreshold('multiple_screen');
 
-        // ✅ FIX: Jangan submit pada deteksi pertama. Butuh minimal 2 deteksi,
-        // dapat dikonfigurasi via kolom exam atau setting global.
-        $maxMultipleScreens = max(2, (int) ($this->exam->max_multiple_screens ?? Setting::get('max_multiple_screens', 2)));
-
+        // Pelanggaran BERAT → pause (bukan submit).
         if (
             $this->exam->detect_multiple_screens
-            && $this->multiple_screen_detections >= $maxMultipleScreens
+            && $this->multiple_screen_detections >= $threshold
             && $this->status === 'in_progress'
         ) {
-            $this->submit();
-            // ✅ FIX: Jangan blokir akun otomatis; cukup catat pelanggaran.
-            $this->recordCheatingIncident('multiple_screens_detection', 'Terdeteksi kecurangan ujian (menggunakan layar ganda / multiple monitors)', [
-                'max_multiple_screens' => $maxMultipleScreens,
-            ]);
-            $autoSubmitted = true;
+            return $this->applyHeavyViolation(
+                'multiple_screens_detection',
+                'Terdeteksi penggunaan layar ganda / multiple monitors',
+                ['threshold' => $threshold]
+            );
         }
 
-        return $autoSubmitted;
+        return false;
     }
 
     /**
@@ -722,38 +801,39 @@ class ExamAttempt extends Model
         $this->violations = $violations;
         $this->save();
 
-        $autoSubmitted = false;
+        $threshold = $this->effectiveThreshold('inactivity');
 
-        // ✅ FIX: Inaktivitas butuh minimal 2 deteksi berturut-turut (default
-        // longgar), tidak submit pada deteksi pertama. Dapat dikonfigurasi.
-        $maxInactivityTriggers = max(2, (int) Setting::get('max_inactivity_triggers', 2));
-
+        // Pelanggaran BERAT → pause (bukan submit).
         if (
             $this->exam->detect_inactivity
-            && $this->inactivity_triggers >= $maxInactivityTriggers
+            && $this->inactivity_triggers >= $threshold
             && $this->status === 'in_progress'
         ) {
-            $this->submit();
-            // ✅ FIX: Jangan blokir akun otomatis; cukup catat pelanggaran.
-            $this->recordCheatingIncident('inactivity_threshold', 'Terdeteksi kecurangan ujian (tidak merespon / inaktivitas berlebih)', [
-                'max_inactivity_minutes' => $this->exam->max_inactivity_minutes,
-                'max_inactivity_triggers' => $maxInactivityTriggers,
-            ]);
-            $autoSubmitted = true;
+            return $this->applyHeavyViolation(
+                'inactivity_threshold',
+                'Terdeteksi inaktivitas berlebih / tidak merespon',
+                [
+                    'threshold' => $threshold,
+                    'max_inactivity_minutes' => $this->exam->max_inactivity_minutes,
+                ]
+            );
         }
 
-        return $autoSubmitted;
+        return false;
     }
 
     /**
-     * Record keyboard/right-click block violation
+     * Record keyboard/right-click block violation.
+     *
+     * Pelanggaran RINGAN → hanya incident peringatan pada kelipatan threshold.
+     * Tidak mem-pause dan tidak men-submit attempt.
      */
-    public function recordKeyBlock(): void
+    public function recordKeyBlock(): bool
     {
         $this->refresh();
 
         if ($this->status !== 'in_progress') {
-            return;
+            return false;
         }
 
         $this->increment('key_blocks');
@@ -767,40 +847,50 @@ class ExamAttempt extends Model
         ];
         $this->violations = $violations;
         $this->save();
+
+        // Flag ujian diperiksa SEBELUM aksi; counter tetap bertambah walau flag mati.
+        if (! $this->exam?->block_keys_and_copy) {
+            return false;
+        }
+
+        return $this->applyLightViolation(
+            'key_block_warning',
+            'Mencoba menekan shortcut keyboard yang dilarang, klik kanan, atau menyalin teks',
+            ['threshold' => $this->effectiveThreshold('key_block')]
+        );
     }
 
     /**
-     * Record a cheating incident without blocking the user account.
+     * Catat insiden kecurangan untuk user terdaftar.
      *
-     * ✅ FIX: Pelanggaran anti-cheat tidak lagi memblokir login secara otomatis.
-     * Ujian tetap diakhiri (auto-submit), tetapi akun hanya dicatat agar bisa
-     * ditinjau guru/admin. Pemblokiran akun hanya dilakukan bila setting global
-     * `anti_cheat_auto_block` diaktifkan secara eksplisit.
+     * Keputusan §2.5: pelanggaran BERAT selalu berstatus `blocked`, pelanggaran
+     * RINGAN selalu `reviewing`. Setting `anti_cheat_auto_block` TIDAK dievaluasi
+     * di sini — blokir ditentukan oleh peta HEAVY_VIOLATIONS.
+     *
+     * @return CheatingIncident|null null untuk guest / user tidak ada
      */
-    public function recordCheatingIncident(string $type, string $reason, array $details = []): void
+    public function recordCheatingIncident(string $type, string $reason, array $details = []): ?CheatingIncident
     {
         if ($this->is_guest) {
-            return;
+            return null; // guest: tanpa akun, incident tidak bisa ditautkan ke user
         }
 
         $user = $this->user;
-
-        if (!$user) {
-            return;
+        if (! $user) {
+            return null;
         }
 
-        // Bila admin mengaktifkan blokir otomatis, delegasikan ke mekanisme lama.
-        if ($this->shouldAutoBlockCheating()) {
-            $this->blockUserForCheating($reason, array_merge(['type' => $type], $details));
-            return;
-        }
+        $isHeavy = in_array($type, self::HEAVY_VIOLATIONS, true);
 
         $priorIncidents = CheatingIncident::where('user_id', $user->id)
             ->where('exam_id', $this->exam_id)
             ->whereNull('resolved_at')
             ->count();
 
-        CheatingIncident::create([
+        // Keputusan #1 & #3 (§2.5): BERAT → selalu blocked; RINGAN → selalu reviewing.
+        $blocked = $isHeavy;
+
+        return CheatingIncident::create([
             'user_id' => $user->id,
             'exam_id' => $this->exam_id,
             'exam_attempt_id' => $this->id,
@@ -814,16 +904,337 @@ class ExamAttempt extends Model
                 'multiple_screens' => $this->multiple_screen_detections,
                 'inactivity_triggers' => $this->inactivity_triggers,
                 'key_blocks' => $this->key_blocks,
-                'auto_block' => false,
+                'heavy' => $isHeavy,
+                'auto_block' => $blocked,
             ], $details),
-            'blocked_at' => null,
-            'status' => 'reviewing',
+            'blocked_at' => $blocked ? now() : null,
+            'paused_at' => $isHeavy ? now() : null, // hanya berat yang mem-pause attempt
+            // Mitigasi §11: jaring pengaman bila admin lupa me-resume.
+            'auto_unblock_at' => $blocked ? now()->addDays(7) : null,
+            'status' => $blocked ? CheatingIncident::STATUS_BLOCKED : CheatingIncident::STATUS_REVIEWING,
         ]);
+    }
+
+    /**
+     * Jeda attempt karena pelanggaran berat (atomic: hanya dari in_progress).
+     *
+     * Bila guard atomik gagal (sudah pause / sudah submit di worker lain),
+     * method mengembalikan false tanpa efek samping.
+     */
+    public function pauseForCheating(CheatingIncident $incident): bool
+    {
+        // Guard atomik: hanya in_progress yang boleh dipause.
+        $updated = static::where('id', $this->id)
+            ->where('status', 'in_progress')
+            ->update([
+                'status' => 'paused',
+                'paused_at' => now(),
+                'blocked_incident_id' => $incident->id,
+                'updated_at' => now(),
+            ]);
+
+        if (! $updated) {
+            return false; // sudah pause / sudah submit di worker lain
+        }
+
+        $this->refresh();
+
+        // Blokir login hanya untuk user terdaftar (guest tidak punya akun).
+        if (! $this->is_guest && $this->user) {
+            $this->user->blockLogin($incident->reason ?? 'Kecurangan ujian terdeteksi');
+        }
+
+        $incident->notifyStakeholders();
+
+        Log::warning('anti_cheat.paused', [
+            'attempt_id' => $this->id,
+            'incident_id' => $incident->id,
+            'type' => $incident->type,
+        ]);
+
+        return true;
+    }
+
+    /**
+     * Lanjutkan attempt yang dijeda (guru/admin atau auto-unblock).
+     *
+     * Counter pemicu di-reset (§2.4) sehingga pelanggaran berikutnya harus
+     * melewati siklus ambang penuh lagi. Waktu jeda diakumulasikan ke
+     * `paused_seconds` agar sisa waktu ujian tetap adil.
+     */
+    public function resumeFromPause(?User $resumer = null, ?string $notes = null): bool
+    {
+        if (! $this->isPaused()) {
+            return false;
+        }
+
+        return DB::transaction(function () use ($resumer, $notes) {
+            $locked = static::whereKey($this->id)->lockForUpdate()->first();
+            if (! $locked || ! $locked->isPaused()) {
+                return false;
+            }
+
+            $pausedFor = max(0, (int) $locked->paused_at->diffInSeconds(now()));
+            $incident = $locked->blockedIncident; // relasi belongsTo
+
+            $counterColumn = self::COUNTER_BY_INCIDENT_TYPE[$incident?->type ?? ''] ?? null;
+            $preResume = $counterColumn ? [$counterColumn => (int) $locked->{$counterColumn}] : [];
+
+            $payload = [
+                'status' => 'in_progress',
+                'paused_seconds' => (int) $locked->paused_seconds + $pausedFor,
+                'paused_at' => null,
+                'resume_count' => (int) $locked->resume_count + 1,
+                'blocked_incident_id' => null,
+            ];
+            if ($counterColumn) {
+                $payload[$counterColumn] = 0; // reset counter pemicu (lihat §2.4)
+            }
+
+            static::whereKey($locked->id)->update($payload);
+            // Sinkronkan instance in-memory dengan DB (paused_at sudah null,
+            // sehingga incident->paused_at harus diambil SEBELUM refresh).
+            $pausedAtBeforeResume = $locked->paused_at;
+            $this->refresh();
+
+            if ($incident) {
+                $incident->update([
+                    'paused_at' => $incident->paused_at ?? $pausedAtBeforeResume,
+                    'resumed_at' => now(),
+                    'resumed_by' => $resumer?->id,
+                    'details' => array_merge($incident->details ?? [], [
+                        'pre_resume_counters' => $preResume,
+                        'paused_seconds' => $pausedFor,
+                        'resume_notes' => $notes,
+                    ]),
+                ]);
+            }
+
+            return true;
+        });
+    }
+
+    /**
+     * Dispatcher pelanggaran (dipakai siswa terdaftar maupun guest).
+     *
+     * `action` diturunkan dari state SETELAH refresh sehingga otomatis benar
+     * untuk ketiga kemungkinan: warning, paused, submitted.
+     *
+     * @return array{type:string,count:int,threshold:int,action:string,remaining:int,status:string}
+     *         action ∈ warning|paused|submitted|ignored
+     */
+    public function recordViolation(string $type): array
+    {
+        $map = [
+            'tab_switch' => 'recordTabSwitch',
+            'window_blur' => 'recordWindowBlur',
+            'multiple_screen' => 'recordMultipleScreenDetection',
+            'inactivity' => 'recordInactivity',
+            'fullscreen_exit' => 'recordFullscreenExit',
+            'key_block' => 'recordKeyBlock',
+        ];
+
+        if (! isset($map[$type])) {
+            return [
+                'type' => $type,
+                'count' => 0,
+                'threshold' => 0,
+                'action' => 'ignored',
+                'remaining' => 0,
+                'status' => $this->status,
+            ];
+        }
+
+        $this->{$map[$type]}(); // increment + incident sudah di dalam
+        $this->refresh();
+
+        $counter = [
+            'tab_switch' => 'tab_switches',
+            'window_blur' => 'window_blurs',
+            'multiple_screen' => 'multiple_screen_detections',
+            'inactivity' => 'inactivity_triggers',
+            'fullscreen_exit' => 'fullscreen_exits',
+            'key_block' => 'key_blocks',
+        ][$type];
+
+        $count = (int) $this->{$counter};
+        $threshold = $this->effectiveThreshold($type);
+
+        return [
+            'type' => $type,
+            'count' => $count,
+            'threshold' => $threshold,
+            'remaining' => max(0, $threshold - ($count % max(1, $threshold))),
+            'action' => $this->isPaused() ? 'paused'
+                : ($this->status !== 'in_progress' ? 'submitted' : 'warning'),
+            'status' => $this->status,
+        ];
+    }
+
+    /**
+     * Pelanggaran BERAT → pause (+ block untuk user terdaftar) atau
+     * pause + auto-submit untuk guest.
+     *
+     * @return bool true bila attempt tidak lagi in_progress (paused/submitted)
+     */
+    protected function applyHeavyViolation(string $incidentType, string $reason, array $details = []): bool
+    {
+        $this->refresh();
+        if ($this->status !== 'in_progress') {
+            return false;
+        }
+
+        if ($this->is_guest) {
+            $this->pauseAndSubmitGuest($incidentType, $reason, $details);
+            $this->refresh();
+
+            return $this->status !== 'in_progress'; // true baik paused maupun submitted
+        }
+
+        $incident = $this->recordCheatingIncident($incidentType, $reason, $details);
+        if ($incident === null) {
+            return false;
+        }
+
+        // pauseForCheating() sudah memanggil notifyStakeholders(); jangan dobel.
+        return $this->pauseForCheating($incident);
+    }
+
+    /**
+     * Pelanggaran RINGAN → incident peringatan saja (tanpa pause/submit).
+     * Menghasilkan incident hanya pada kelipatan threshold (1×, 2×, 3× …)
+     * agar counter besar tidak membanjiri tabel insiden.
+     */
+    protected function applyLightViolation(string $incidentType, string $reason, array $details = []): bool
+    {
+        $this->refresh();
+        if ($this->status !== 'in_progress') {
+            return false;
+        }
+
+        $threshold = max(1, (int) ($details['threshold'] ?? 1));
+        $counterColumn = $this->counterColumnFor($incidentType);
+        $count = $counterColumn === '' ? 0 : (int) $this->{$counterColumn};
+
+        if ($count <= 0 || $count % $threshold !== 0) {
+            return false;
+        }
+
+        $this->recordCheatingIncident($incidentType, $reason, $details + [
+            'threshold' => $threshold,
+            'count' => $count,
+        ]);
+
+        return true;
+    }
+
+    /**
+     * Peta incident type → kolom counter pelanggaran terkait.
+     */
+    protected function counterColumnFor(string $incidentType): string
+    {
+        return match ($incidentType) {
+            'fullscreen_exit_warning' => 'fullscreen_exits',
+            'key_block_warning' => 'key_blocks',
+            'tab_switch_threshold' => 'tab_switches',
+            'window_blur_threshold' => 'window_blurs',
+            'multiple_screens_detection' => 'multiple_screen_detections',
+            'inactivity_threshold' => 'inactivity_triggers',
+            default => '',
+        };
+    }
+
+    /**
+     * Guest tidak punya akun → tidak bisa di-block. Default: attempt langsung
+     * dihentikan (auto-submit). Bila pengawas ingin meninjau manual, attempt
+     * dibiarkan `paused` agar pengawas dapat melanjutkan.
+     */
+    protected function pauseAndSubmitGuest(string $incidentType, string $reason, array $details): bool
+    {
+        $this->refresh();
+        if ($this->status !== 'in_progress') {
+            return false;
+        }
+
+        $autoSubmit = filter_var(
+            Setting::get('anti_cheat_guest_pause_autosubmit', true),
+            FILTER_VALIDATE_BOOLEAN
+        );
+
+        // Jejak untuk guru: incident tanpa user_id (guest tidak punya akun).
+        $incident = CheatingIncident::create([
+            'user_id' => null,
+            'exam_id' => $this->exam_id,
+            'exam_attempt_id' => $this->id,
+            'type' => $incidentType,
+            'reason' => $reason . ' (guest)',
+            'details' => array_merge($details, [
+                'guest_autosubmit' => $autoSubmit,
+                'is_guest' => true,
+            ]),
+            'blocked_at' => null, // guest tidak pernah "blocked" (tidak ada akun)
+            'paused_at' => now(),
+            'status' => CheatingIncident::STATUS_REVIEWING,
+        ]);
+
+        if ($autoSubmit) {
+            // Alur default: guest langsung dihentikan. Status final = submitted,
+            // TIDAK pernah tertahan di `paused` (§1.1.1 aturan 2).
+            $this->submitAsAuto("violation:{$incidentType}");
+        } else {
+            // Mode pengawas manual: kekalkan paused agar pengawas bisa melanjutkan.
+            $this->forceFill([
+                'status' => 'paused',
+                'paused_at' => now(),
+                'blocked_incident_id' => $incident->id,
+            ])->save();
+        }
+
+        return true;
+    }
+
+    /**
+     * Auto-submit dengan jejak alasan (waktu habis / pelanggaran guest).
+     *
+     * Transisi atomik dari `in_progress` ATAU `paused` → `submitted` dalam satu
+     * query, karena dipanggil tepat setelah force `paused` dan saat waktu habis.
+     */
+    public function submitAsAuto(string $reason): void
+    {
+        $updated = static::whereKey($this->id)
+            ->whereIn('status', ['in_progress', 'paused'])
+            ->update([
+                'status' => 'submitted',
+                'submitted_at' => now(),
+                'paused_at' => null,
+                'auto_submitted_reason' => $reason,
+                'updated_at' => now(),
+            ]);
+
+        if (! $updated) {
+            return; // sudah submitted/graded di worker lain
+        }
+
+        $this->refresh();
+
+        if ($this->started_at && $this->submitted_at) {
+            $this->time_spent = max(
+                0,
+                $this->started_at->diffInSeconds($this->submitted_at) - (int) $this->paused_seconds
+            );
+            $this->save();
+        }
+
+        $this->autoGrade();
     }
 
     /**
      * Whether a cheating violation should automatically block the user login.
      * Defaults to OFF — blocking is a manual/admin action.
+     *
+     * @deprecated Sejak Opsi C, blokir tidak lagi dievaluasi dari setting pada
+     *             jalur pelanggaran (berat = selalu pause + block). Dipertahankan
+     *             agar test lama tidak fatal.
      */
     protected function shouldAutoBlockCheating(): bool
     {
@@ -845,6 +1256,9 @@ class ExamAttempt extends Model
      * Warning thresholds (configurable via exam settings):
      *  - 1st offense on an exam → warning recorded, no block
      *  - 2nd+ offense OR tab_switches >= max_tab_switches → block
+     *
+     * @deprecated Prosedur manual admin saja; tidak lagi dipanggil dari jalur
+     *             pelanggaran mana pun (lihat recordViolation()/applyHeavyViolation()).
      */
     public function blockUserForCheating(string $reason, array $details = []): void
     {
@@ -959,27 +1373,31 @@ class ExamAttempt extends Model
     }
 
     /**
-     * Get time remaining in seconds.
+     * Get time remaining in seconds (memperhitungkan jeda anti-cheat).
      *
-     * ✅ FIX: Sebelumnya method ini mengembalikan 0 ketika attempt tidak valid /
-     * bukan `in_progress`, sehingga `isTimeUp()` bernilai true dan ujian
-     * ter-submit otomatis hanya karena status anomali (mis. baru submit di tab
-     * lain atau attempt sudah graded).
-     *
-     * Sekarang:
-     *  - Mengembalikan `null` bila attempt tidak valid / bukan `in_progress`
-     *    (waktu tidak dapat ditentukan — BUKAN berarti habis).
-     *  - Mengembalikan `0` HANYA bila attempt valid & waktu benar-benar habis.
+     *  - `null` bila waktu tidak dapat ditentukan (belum mulai, bukan attempt
+     *    aktif, atau sudah submitted/graded) — BUKAN berarti habis.
+     *  - `0` HANYA bila attempt aktif dan waktu benar-benar habis.
      */
     public function getTimeRemaining(): ?int
     {
-        // Attempt tidak valid / tidak sedang dikerjakan → waktu tidak diketahui
-        if (!$this->started_at || $this->status !== 'in_progress' || !$this->exam) {
+        if (! $this->started_at || ! $this->exam) {
             return null;
         }
+        if (! in_array($this->status, ['in_progress', 'paused'], true)) {
+            return null; // submitted/graded → tidak diketahui (BUKAN 0)
+        }
 
-        $durationInSeconds = $this->exam->duration_minutes * 60;
-        $elapsedSeconds = $this->started_at->diffInSeconds(now());
+        $durationInSeconds = (int) $this->exam->duration_minutes * 60;
+
+        // Saat paused: bekukan waktu berjalan tepat di paused_at.
+        $elapsedSeconds = $this->isPaused()
+            ? $this->started_at->diffInSeconds($this->paused_at)
+            : $this->started_at->diffInSeconds(now());
+
+        // paused_seconds sudah final (pause yang selesai). Pause aktif belum
+        // masuk paused_seconds, dan elapsed sudah dibekukan → tidak dobel.
+        $elapsedSeconds -= max(0, (int) $this->paused_seconds);
 
         return max(0, $durationInSeconds - $elapsedSeconds);
     }
@@ -987,38 +1405,33 @@ class ExamAttempt extends Model
     /**
      * Check if time is up.
      *
-     * ✅ FIX: Hanya bernilai true bila attempt masih `in_progress`, memiliki
-     * `started_at`, dan sisa waktu benar-benar 0. Status non-`in_progress`
-     * tidak lagi dianggap sebagai "waktu habis".
+     * `isPaused()` adalah guard wajib: attempt yang pause tepat pada detik
+     * terakhir tidak boleh di-auto-submit saat admin sedang meninjau.
      */
     public function isTimeUp(): bool
     {
-        return $this->getTimeRemaining() === 0;
+        return $this->getTimeRemaining() === 0 && ! $this->isPaused();
     }
 
     /**
-     * Check if time has expired (alias for hasTimeExpired - used by GuestExamController)
+     * Check if time has expired (alias for isTimeUp - used by GuestExamController)
      */
     public function hasTimeExpired(): bool
     {
-        // ✅ FIX: Add null checks
-        if (!$this->started_at || $this->status !== 'in_progress' || !$this->exam) {
-            return false;
-        }
+        $remaining = $this->getTimeRemaining();
 
-        $durationInSeconds = $this->exam->duration_minutes * 60;
-        $elapsedSeconds = $this->started_at->diffInSeconds(now());
-
-        return $elapsedSeconds >= $durationInSeconds;
+        return $remaining !== null && $remaining <= 0 && ! $this->isPaused();
     }
 
     /**
-     * Auto-submit the exam attempt (used by GuestExamController)
-     * ✅ Uses atomic submit() method to prevent race conditions
+     * Auto-submit the exam attempt (used by GuestExamController).
+     *
+     * Delegasi ke submitAsAuto('time_up') agar transisi atomik dari
+     * `in_progress` maupun `paused` dan jejak alasan tetap tercatat.
      */
     public function autoSubmit(): void
     {
-        $this->submit(); // Use existing submit() method which has atomic update
+        $this->submitAsAuto('time_up');
     }
 
     /**
@@ -1063,6 +1476,7 @@ class ExamAttempt extends Model
     {
         return match ($this->status) {
             'in_progress' => '<span class="px-2 py-1 text-xs font-semibold rounded bg-blue-200 text-blue-800">Sedang Mengerjakan</span>',
+            'paused' => '<span class="px-2 py-1 text-xs font-semibold rounded bg-amber-200 text-amber-800">Dijeda — Menunggu Guru</span>',
             'submitted' => '<span class="px-2 py-1 text-xs font-semibold rounded bg-yellow-200 text-yellow-800">Menunggu Penilaian</span>',
             'graded' => $this->passed
                 ? '<span class="px-2 py-1 text-xs font-semibold rounded bg-green-200 text-green-800">Lulus</span>'

@@ -76,9 +76,12 @@ class CheatingIncident extends Model
         'details',
         'blocked_at',
         'auto_unblock_at',
+        'paused_at',
         'status',
         'resolved_by',
         'resolved_at',
+        'resumed_at',
+        'resumed_by',
         'resolution_notes',
     ];
 
@@ -86,7 +89,10 @@ class CheatingIncident extends Model
         'details' => 'array',
         'blocked_at' => 'datetime',
         'auto_unblock_at' => 'datetime',
+        'paused_at' => 'datetime',
         'resolved_at' => 'datetime',
+        'resumed_at' => 'datetime',
+        'resumed_by' => 'integer',
     ];
 
     /**
