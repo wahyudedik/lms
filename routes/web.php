@@ -474,14 +474,15 @@ Route::middleware(['auth', 'verified', 'role:siswa'])->prefix('siswa')->name('si
     Route::post('attempts/{attempt}/submit', [App\Http\Controllers\ExamAttemptController::class, 'submit'])->name('exams.submit');
 
     // Anti-Cheat Tracking Routes
-    // Prefix `exam-anticheat` memberi bucket terpisah dari materials/forum,
-    // tetapi tetap 1 bucket per user untuk seluruh endpoint anti-cheat.
-    Route::post('attempts/{attempt}/track-tab-switch', [App\Http\Controllers\ExamAttemptController::class, 'trackTabSwitch'])->middleware('throttle:60,1,exam-anticheat')->name('exams.track-tab-switch');
-    Route::post('attempts/{attempt}/track-fullscreen-exit', [App\Http\Controllers\ExamAttemptController::class, 'trackFullscreenExit'])->middleware('throttle:60,1,exam-anticheat')->name('exams.track-fullscreen-exit');
-    Route::post('attempts/{attempt}/track-window-blur', [App\Http\Controllers\ExamAttemptController::class, 'trackWindowBlur'])->middleware('throttle:60,1,exam-anticheat')->name('exams.track-window-blur');
-    Route::post('attempts/{attempt}/track-multiple-screen', [App\Http\Controllers\ExamAttemptController::class, 'trackMultipleScreen'])->middleware('throttle:60,1,exam-anticheat')->name('exams.track-multiple-screen');
-    Route::post('attempts/{attempt}/track-inactivity', [App\Http\Controllers\ExamAttemptController::class, 'trackInactivity'])->middleware('throttle:60,1,exam-anticheat')->name('exams.track-inactivity');
-    Route::post('attempts/{attempt}/track-key-block', [App\Http\Controllers\ExamAttemptController::class, 'trackKeyBlock'])->middleware('throttle:60,1,exam-anticheat')->name('exams.track-key-block');
+    // Named limiter `exam-anticheat` (AppServiceProvider): 120/menit PER
+    // endpoint per user, bucket terpisah dari materials/forum. Tidak lagi
+    // memakai satu bucket posisional bersama untuk keenam endpoint.
+    Route::post('attempts/{attempt}/track-tab-switch', [App\Http\Controllers\ExamAttemptController::class, 'trackTabSwitch'])->middleware('throttle:exam-anticheat')->name('exams.track-tab-switch');
+    Route::post('attempts/{attempt}/track-fullscreen-exit', [App\Http\Controllers\ExamAttemptController::class, 'trackFullscreenExit'])->middleware('throttle:exam-anticheat')->name('exams.track-fullscreen-exit');
+    Route::post('attempts/{attempt}/track-window-blur', [App\Http\Controllers\ExamAttemptController::class, 'trackWindowBlur'])->middleware('throttle:exam-anticheat')->name('exams.track-window-blur');
+    Route::post('attempts/{attempt}/track-multiple-screen', [App\Http\Controllers\ExamAttemptController::class, 'trackMultipleScreen'])->middleware('throttle:exam-anticheat')->name('exams.track-multiple-screen');
+    Route::post('attempts/{attempt}/track-inactivity', [App\Http\Controllers\ExamAttemptController::class, 'trackInactivity'])->middleware('throttle:exam-anticheat')->name('exams.track-inactivity');
+    Route::post('attempts/{attempt}/track-key-block', [App\Http\Controllers\ExamAttemptController::class, 'trackKeyBlock'])->middleware('throttle:exam-anticheat')->name('exams.track-key-block');
     Route::get('attempts/{attempt}/time-remaining', [App\Http\Controllers\ExamAttemptController::class, 'getTimeRemaining'])->name('exams.time-remaining');
 
     // Material Routes (Siswa)
@@ -550,13 +551,14 @@ Route::middleware(['auth', 'verified', 'role:mahasiswa'])->prefix('mahasiswa')->
     Route::post('attempts/{attempt}/submit', [App\Http\Controllers\ExamAttemptController::class, 'submit'])->name('exams.submit');
 
     // Anti-Cheat Tracking Routes
-    // Prefix `exam-anticheat`: bucket terpisah dari materials/forum, tetap 1 bucket per user.
-    Route::post('attempts/{attempt}/track-tab-switch', [App\Http\Controllers\ExamAttemptController::class, 'trackTabSwitch'])->middleware('throttle:60,1,exam-anticheat')->name('exams.track-tab-switch');
-    Route::post('attempts/{attempt}/track-fullscreen-exit', [App\Http\Controllers\ExamAttemptController::class, 'trackFullscreenExit'])->middleware('throttle:60,1,exam-anticheat')->name('exams.track-fullscreen-exit');
-    Route::post('attempts/{attempt}/track-window-blur', [App\Http\Controllers\ExamAttemptController::class, 'trackWindowBlur'])->middleware('throttle:60,1,exam-anticheat')->name('exams.track-window-blur');
-    Route::post('attempts/{attempt}/track-multiple-screen', [App\Http\Controllers\ExamAttemptController::class, 'trackMultipleScreen'])->middleware('throttle:60,1,exam-anticheat')->name('exams.track-multiple-screen');
-    Route::post('attempts/{attempt}/track-inactivity', [App\Http\Controllers\ExamAttemptController::class, 'trackInactivity'])->middleware('throttle:60,1,exam-anticheat')->name('exams.track-inactivity');
-    Route::post('attempts/{attempt}/track-key-block', [App\Http\Controllers\ExamAttemptController::class, 'trackKeyBlock'])->middleware('throttle:60,1,exam-anticheat')->name('exams.track-key-block');
+    // Named limiter `exam-anticheat`: 120/menit PER endpoint per user
+    // (lihat AppServiceProvider::configureRateLimiters()).
+    Route::post('attempts/{attempt}/track-tab-switch', [App\Http\Controllers\ExamAttemptController::class, 'trackTabSwitch'])->middleware('throttle:exam-anticheat')->name('exams.track-tab-switch');
+    Route::post('attempts/{attempt}/track-fullscreen-exit', [App\Http\Controllers\ExamAttemptController::class, 'trackFullscreenExit'])->middleware('throttle:exam-anticheat')->name('exams.track-fullscreen-exit');
+    Route::post('attempts/{attempt}/track-window-blur', [App\Http\Controllers\ExamAttemptController::class, 'trackWindowBlur'])->middleware('throttle:exam-anticheat')->name('exams.track-window-blur');
+    Route::post('attempts/{attempt}/track-multiple-screen', [App\Http\Controllers\ExamAttemptController::class, 'trackMultipleScreen'])->middleware('throttle:exam-anticheat')->name('exams.track-multiple-screen');
+    Route::post('attempts/{attempt}/track-inactivity', [App\Http\Controllers\ExamAttemptController::class, 'trackInactivity'])->middleware('throttle:exam-anticheat')->name('exams.track-inactivity');
+    Route::post('attempts/{attempt}/track-key-block', [App\Http\Controllers\ExamAttemptController::class, 'trackKeyBlock'])->middleware('throttle:exam-anticheat')->name('exams.track-key-block');
     Route::get('attempts/{attempt}/time-remaining', [App\Http\Controllers\ExamAttemptController::class, 'getTimeRemaining'])->name('exams.time-remaining');
 
     // Material Routes (Mahasiswa)

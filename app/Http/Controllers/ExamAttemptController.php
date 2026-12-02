@@ -86,7 +86,9 @@ class ExamAttemptController extends Controller
         }
 
         // Check if time is up
-        if ($attempt->isTimeUp()) {
+        // ✅ FIX: Gunakan hasTimeExpired() agar auto-submit HANYA terjadi bila
+        // waktu benar-benar habis (bukan karena status anomali / bukan in_progress).
+        if ($attempt->hasTimeExpired()) {
             $attempt->submit();
             $prefix = auth()->user()->getRolePrefix();
             return redirect()
@@ -117,7 +119,10 @@ class ExamAttemptController extends Controller
         }
 
         // ✅ FIX BUG #5: Server-side time validation (cannot be bypassed)
-        if ($attempt->isTimeUp()) {
+        // ✅ FIX: Gunakan hasTimeExpired() (bukan isTimeUp()) agar status
+        // non-in_progress tidak salah dianggap waktu habis. getTimeRemaining()
+        // kini bisa null, sehingga perbandingan `<= 0` tidak lagi dipakai.
+        if ($attempt->hasTimeExpired()) {
             // Force submit if time is up
             if ($attempt->status === 'in_progress') {
                 $attempt->submit();
@@ -125,17 +130,6 @@ class ExamAttemptController extends Controller
             return response()->json([
                 'success' => false,
                 'message' => 'Time is up! Exam has been automatically submitted.',
-                'timeUp' => true,
-            ], 400);
-        }
-
-        // Additional: Validate time hasn't exceeded (safety check)
-        $timeRemaining = $attempt->getTimeRemaining();
-        if ($timeRemaining <= 0) {
-            $attempt->submit();
-            return response()->json([
-                'success' => false,
-                'message' => 'Time limit exceeded.',
                 'timeUp' => true,
             ], 400);
         }
@@ -411,13 +405,29 @@ class ExamAttemptController extends Controller
             return response()->json(['success' => false], 403);
         }
 
-        $remainingSeconds = max(0, $attempt->getTimeRemaining());
+        $remainingSeconds = $attempt->getTimeRemaining();
+
+        // ✅ FIX: getTimeRemaining() mengembalikan null bila attempt tidak valid
+        // / bukan in_progress. Jangan laporkan sebagai 0 (waktu habis) agar
+        // client tidak auto-submit. Beri tahu status & URL review agar client
+        // dapat redirect dengan benar.
+        if ($remainingSeconds === null) {
+            $prefix = auth()->user()->getRolePrefix();
+
+            return response()->json([
+                'success' => false,
+                'status' => $attempt->status,
+                'isTimeUp' => false,
+                'redirect_url' => route("{$prefix}.exams.review-attempt", $attempt),
+            ]);
+        }
 
         return response()->json([
             'success' => true,
+            'status' => $attempt->status,
             'seconds_remaining' => $remainingSeconds,
             'timeRemaining' => $remainingSeconds,
-            'isTimeUp' => $attempt->isTimeUp(),
+            'isTimeUp' => $remainingSeconds === 0,
         ]);
     }
 

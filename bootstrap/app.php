@@ -14,32 +14,36 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         // Trust proxy headers ONLY for explicitly configured proxies.
         //
-        // NOTE: this closure runs BEFORE the config repository is bound to the
-        // container (ApplicationBuilder::withMiddleware() invokes it from an
-        // afterResolving(HttpKernel::class) callback), so config() is NOT
-        // available here. Calling config() throws
+        // IMPORTANT: this closure runs BEFORE the config repository is bound to
+        // the container (ApplicationBuilder::withMiddleware() invokes it from
+        // an afterResolving(HttpKernel::class) callback), so config() is NOT
+        // available here — calling it throws
         // "Uncaught ReflectionException: Class 'config' does not exist" and
-        // takes the whole site down with HTTP 500. We therefore read the raw
-        // env value directly; config/trustedproxy.php mirrors the exact same
-        // parsing, so the resulting trustProxies() call is identical.
+        // takes the whole site down with HTTP 500.
         //
-        // Keep TRUSTED_PROXIES as a real server environment variable in
-        // production (not only inside .env): after `php artisan config:cache`
-        // the .env file is no longer loaded, so env() would read null.
+        // We therefore do NOT read env('TRUSTED_PROXIES') here anymore:
+        // env() returns null once `php artisan config:cache` is used (the .env
+        // file is no longer loaded), which silently disabled the trust list,
+        // made $request->ip() the reverse-proxy IP, collapsed all lab
+        // computers into one rate-limit bucket and produced 429/419 on login.
         //
-        // When the list is empty/null we fall back to `at: null`, meaning
-        // "trust no proxy" instead of "trust all". Never default to '*': a
-        // wildcard would let clients spoof X-Forwarded-For, share/fake IPs and
-        // bypass the login rate limiter. Without this, $request->ip() returns
-        // the reverse proxy IP, so all 60 lab computers would share a single
-        // 10-requests/minute bucket and get HTTP 429 ("Aktivitas Terlalu Cepat").
-        $trustedProxies = env('TRUSTED_PROXIES');
+        // config/trustedproxy.php is the single source of truth. When the
+        // config repository happens to be available we use it right away;
+        // otherwise we pass `at: null` and let Laravel's TrustProxies
+        // middleware fall back to config('trustedproxy.proxies') on every
+        // request (cache-safe).
+        //
+        // Never default to '*': a wildcard would let clients spoof
+        // X-Forwarded-For and bypass the login rate limiter.
+        $trustedProxies = null;
 
-        if (is_string($trustedProxies)) {
-            // Same normalisation as config/trustedproxy.php:
-            // "1.2.3.4, 5.6.7.8" becomes "1.2.3.4,5.6.7.8" so stray spaces
-            // around the separators never end up as part of an IP address.
-            $trustedProxies = implode(',', array_filter(array_map('trim', explode(',', $trustedProxies))));
+        try {
+            if (app()->bound('config')) {
+                $trustedProxies = config('trustedproxy.proxies');
+            }
+        } catch (\Throwable $e) {
+            // Config not bound yet (normal for this early callback).
+            $trustedProxies = null;
         }
 
         $middleware->trustProxies(

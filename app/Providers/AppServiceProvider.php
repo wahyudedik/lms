@@ -226,6 +226,29 @@ class AppServiceProvider extends ServiceProvider
      */
     protected function configureRateLimiters(): void
     {
+        // Anti-cheat tracking: one INDEPENDENT bucket per endpoint, per user.
+        //
+        // Previously the routes used positional `throttle:60,1,exam-anticheat`,
+        // i.e. a single 60/min bucket shared by all six tracking endpoints.
+        // A burst on track-key-block (keydown spam) and track-window-blur
+        // (alt-tab) therefore exhausted the shared quota and the next calls
+        // returned HTTP 429, which the exam page interpreted as a violation.
+        //
+        // The key includes the route name so each endpoint gets its own bucket;
+        // the limit is raised to 120/min. The response is JSON (never an HTML
+        // redirect) so the frontend can tell throttling apart from a violation.
+        RateLimiter::for('exam-anticheat', function (Request $request) {
+            $key = ($request->user()?->id ?? $request->ip()) . '|' . $request->route()?->getName();
+
+            return Limit::perMinute(120)
+                ->by($key)
+                ->response(fn () => response()->json([
+                    'success' => false,
+                    'message' => 'Terlalu banyak permintaan pelacakan. Silakan tunggu sebentar.',
+                    'throttled' => true,
+                ], 429));
+        });
+
         RateLimiter::for('login', function (Request $request): array {
             $email = Str::lower((string) $request->input('email'));
 

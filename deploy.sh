@@ -95,11 +95,105 @@ else
 fi
 info "[Auto-Detect] Composer: $COMPOSER_BIN"
 
+# Pastikan PHP_BIN berupa path absolut agar tetap valid ketika dijalankan
+# lewat `sudo -u "$WEB_USER"` (PATH milik user web bisa berbeda).
+if [[ "$PHP_BIN" != /* ]]; then
+    PHP_BIN_RESOLVED="$(command -v "$PHP_BIN" 2>/dev/null || true)"
+    if [ -n "$PHP_BIN_RESOLVED" ]; then
+        PHP_BIN="$PHP_BIN_RESOLVED"
+    fi
+fi
+
 NPM_BIN="npm"
 GIT_BRANCH="main"
 
 # Izinkan Composer berjalan sebagai root tanpa warning
 export COMPOSER_ALLOW_SUPERUSER=1
+
+# =============================================================================
+# Deteksi user web server (www-data untuk Ubuntu/Debian, www untuk aaPanel/BT)
+# =============================================================================
+WEB_USER="www-data"
+if id "www" &>/dev/null; then
+    WEB_USER="www"
+fi
+info "[Auto-Detect] Web User: $WEB_USER"
+
+# =============================================================================
+# Helper: jalankan artisan sebagai user web server
+# -----------------------------------------------------------------------------
+# File yang ditulis artisan (config/route/view/event cache) HARUS dimiliki user
+# web. Jika dijalankan sebagai root, file cache menjadi milik root dan web
+# server gagal menulis/membacanya (penyebab HTTP 500 pada rate limiter).
+# =============================================================================
+run_artisan() {
+    if [ "$(id -un)" = "$WEB_USER" ]; then
+        "$PHP_BIN" artisan "$@"
+    else
+        sudo -u "$WEB_USER" "$PHP_BIN" artisan "$@"
+    fi
+}
+
+# =============================================================================
+# Helper: pastikan .env bisa dibaca oleh user web
+# -----------------------------------------------------------------------------
+# Sejak artisan dijalankan via `sudo -u "$WEB_USER"`, file .env yang hanya
+# readable oleh root akan membuat artisan gagal memuat konfigurasi.
+# Perbaikan minimal: beri group-read untuk user web (640 root:$WEB_USER),
+# TANPA mengubah isi/kredensial.
+# =============================================================================
+ensure_env_readable() {
+    local runner=()
+    if [ "$(id -un)" != "$WEB_USER" ]; then
+        runner=(sudo -u "$WEB_USER")
+    fi
+
+    if [ ! -f .env ]; then
+        warn ".env belum ada. Salin dari .env.production sebelum deploy!"
+        return 0
+    fi
+
+    if ! "${runner[@]}" test -r .env; then
+        warn ".env tidak terbaca oleh $WEB_USER. Memperbaiki permission (640, group $WEB_USER)..."
+        chgrp "$WEB_USER" .env 2>/dev/null || true
+        chmod 640 .env 2>/dev/null || true
+        if ! "${runner[@]}" test -r .env; then
+            error ".env tidak bisa dibaca oleh $WEB_USER. Jalankan: chown root:$WEB_USER .env && chmod 640 .env"
+        fi
+    fi
+}
+
+# =============================================================================
+# Helper: permission storage/bootstrap/cache + gate verifikasi writable
+# =============================================================================
+fix_permissions() {
+    mkdir -p storage/framework/cache/data storage/framework/sessions \
+        storage/framework/views storage/logs bootstrap/cache
+    chmod -R 775 storage bootstrap/cache
+    chown -R "$WEB_USER:$WEB_USER" storage bootstrap/cache 2>/dev/null \
+        || warn "Gagal chown storage/bootstrap/cache. Periksa permission secara manual."
+}
+
+# Pastikan direktori benar-benar bisa ditulis oleh user web sebelum artisan
+# menulis cache. Jika gagal, hentikan deploy agar tidak meninggalkan aplikasi
+# dalam kondisi cache tak terbaca (HTTP 500).
+check_storage_writable() {
+    local runner=()
+    if [ "$(id -un)" != "$WEB_USER" ]; then
+        runner=(sudo -u "$WEB_USER")
+    fi
+
+    if ! "${runner[@]}" test -w storage/framework/cache/data; then
+        error "storage/framework/cache/data tidak writable oleh $WEB_USER"
+    fi
+    if ! "${runner[@]}" test -w bootstrap/cache; then
+        error "bootstrap/cache tidak writable oleh $WEB_USER"
+    fi
+    if ! "${runner[@]}" test -w storage/framework/views; then
+        error "storage/framework/views tidak writable oleh $WEB_USER"
+    fi
+    info "✅ storage/ & bootstrap/cache writable oleh $WEB_USER"
+}
 
 # =============================================================================
 # Trap error: pastikan aplikasi TIDAK tertinggal di maintenance mode
@@ -116,9 +210,15 @@ on_deploy_error() {
     echo ""
     if [ -f "$APP_DIR/artisan" ]; then
         echo "[FIX] Mencoba melepas maintenance mode (artisan up)..."
-        (cd "$APP_DIR" && $PHP_BIN artisan up) 2>/dev/null \
-            || echo -e "${YELLOW}[FIX]${NC} Gagal menjalankan artisan up otomatis. Jalankan manual:"
-        echo -e "${YELLOW}[FIX]${NC}   cd $APP_DIR && $PHP_BIN artisan up"
+        if declare -F run_artisan >/dev/null 2>&1; then
+            (cd "$APP_DIR" && run_artisan up) 2>/dev/null \
+                || echo -e "${YELLOW}[FIX]${NC} Gagal menjalankan artisan up otomatis. Jalankan manual:"
+            echo -e "${YELLOW}[FIX]${NC}   cd $APP_DIR && sudo -u $WEB_USER $PHP_BIN artisan up"
+        else
+            (cd "$APP_DIR" && $PHP_BIN artisan up) 2>/dev/null \
+                || echo -e "${YELLOW}[FIX]${NC} Gagal menjalankan artisan up otomatis. Jalankan manual:"
+            echo -e "${YELLOW}[FIX]${NC}   cd $APP_DIR && $PHP_BIN artisan up"
+        fi
     fi
     echo ""
     echo -e "${YELLOW}[FIX]${NC} Setelah memperbaiki penyebab error, jalankan ulang:"
@@ -371,10 +471,17 @@ if [ ${#FAILED_INSTALL[@]} -gt 0 ]; then
 fi
 
 # =============================================================================
-# 1. Aktifkan Maintenance Mode
+# 1. Siapkan permission & aktifkan Maintenance Mode
 # =============================================================================
+# Permission WAJIB benar SEBELUM artisan dijalankan, karena artisan (sebagai
+# user web) menulis storage/framework/* dan bootstrap/cache.
+info "Mengatur permission storage & bootstrap/cache..."
+fix_permissions
+check_storage_writable
+ensure_env_readable
+
 info "Mengaktifkan maintenance mode..."
-$PHP_BIN artisan down --refresh=15 --retry=60 || true
+run_artisan down --refresh=15 --retry=60 || true
 
 # =============================================================================
 # 2. Reset local changes & pull perubahan terbaru dari Git
@@ -427,37 +534,48 @@ $NPM_BIN run build
 # 5. Jalankan migrasi database
 # =============================================================================
 info "Menjalankan migrasi database..."
-$PHP_BIN artisan migrate --force
+run_artisan migrate --force
 
 # =============================================================================
-# 6. Optimasi Laravel
+# 6. Sinkronkan ulang permission SEBELUM menulis cache Laravel
+# =============================================================================
+# File hasil composer/npm/git bisa saja membuat sebagian path kembali
+# root-owned; pastikan user web tetap bisa menulis sebelum config:cache.
+info "Menyinkronkan permission sebelum cache..."
+fix_permissions
+check_storage_writable
+ensure_env_readable
+
+# =============================================================================
+# 7. Optimasi Laravel
 # =============================================================================
 info "Mengoptimasi aplikasi..."
-$PHP_BIN artisan config:cache
-$PHP_BIN artisan route:cache
-$PHP_BIN artisan view:cache
-$PHP_BIN artisan event:cache
+run_artisan config:cache
+run_artisan route:cache
+run_artisan view:cache
+run_artisan event:cache
 
 # =============================================================================
-# 7. Clear cache lama
+# 8. Clear cache lama
 # =============================================================================
 info "Membersihkan cache lama..."
-$PHP_BIN artisan cache:clear
+run_artisan cache:clear
 
 # =============================================================================
-# 8. Link storage (jika belum)
+# 9. Link storage (jika belum)
 # =============================================================================
 info "Memastikan storage link..."
-$PHP_BIN artisan storage:link 2>/dev/null || true
+# public/ umumnya milik root, jadi fallback ke root bila user web tidak bisa.
+run_artisan storage:link 2>/dev/null || $PHP_BIN artisan storage:link 2>/dev/null || true
 
 # =============================================================================
-# 9. Restart queue worker
+# 10. Restart queue worker
 # =============================================================================
 info "Merestart queue worker..."
-$PHP_BIN artisan queue:restart
+run_artisan queue:restart
 
 # =============================================================================
-# 10. Restart PHP-FPM jika extension baru diinstall
+# 11. Restart PHP-FPM jika extension baru diinstall
 # =============================================================================
 if [ ${#FAILED_INSTALL[@]} -eq 0 ] && [ ${#MISSING_EXTENSIONS[@]} -gt 0 ]; then
     info "Merestart PHP-FPM karena ada extension baru..."
@@ -469,23 +587,17 @@ if [ ${#FAILED_INSTALL[@]} -eq 0 ] && [ ${#MISSING_EXTENSIONS[@]} -gt 0 ]; then
 fi
 
 # =============================================================================
-# 11. Set permission yang benar
+# 12. Sinkronkan & verifikasi permission akhir
 # =============================================================================
-info "Mengatur permission..."
-chmod -R 775 storage bootstrap/cache
-
-# Deteksi user web server (www-data untuk Ubuntu/Debian, www untuk aaPanel/BT Panel)
-WEB_USER="www-data"
-if id "www" &>/dev/null; then
-    WEB_USER="www"
-fi
-chown -R "$WEB_USER:$WEB_USER" storage bootstrap/cache 2>/dev/null || warn "Gagal chown. Pastikan permission sudah benar secara manual."
+info "Menyinkronkan permission akhir..."
+fix_permissions
+check_storage_writable
 
 # =============================================================================
-# 12. Nonaktifkan Maintenance Mode
+# 13. Nonaktifkan Maintenance Mode
 # =============================================================================
 info "Menonaktifkan maintenance mode..."
-$PHP_BIN artisan up
+run_artisan up
 
 # =============================================================================
 # Selesai

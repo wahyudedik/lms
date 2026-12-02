@@ -23,7 +23,36 @@
         if ($isThrottled && preg_match('/(\d+)/', $throttleMessage, $throttleMatches) === 1) {
             $throttleSeconds = max(1, (int) $throttleMatches[1]);
         }
+
+        // FIX (419): deteksi sesi/token CSRF kedaluwarsa. Jangan salah deteksi
+        // pesan throttle login (yang juga berisi angka) sebagai error CSRF.
+        $sessionExpired = session('status') === 'session-expired';
+        $csrfError = $errors->has('csrf') || $errors->has('_token');
+        $looksLikeCsrf =
+            !$isThrottled &&
+            $throttleMessage !== '' &&
+            (stripos($throttleMessage, 'csrf') !== false || stripos($throttleMessage, 'page expired') !== false);
+        $showCsrfNotice = $sessionExpired || $csrfError || $looksLikeCsrf;
     @endphp
+
+    @if ($showCsrfNotice)
+        <div class="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4" role="alert">
+            <div class="flex items-start gap-3">
+                <i class="fas fa-clock-rotate-left text-amber-500 text-lg mt-0.5"></i>
+                <div class="flex-1">
+                    <p class="text-sm font-semibold text-amber-800">Sesi Anda telah berakhir.</p>
+                    <p class="text-sm text-amber-700 mt-1">
+                        Silakan muat ulang halaman dan coba lagi.
+                    </p>
+                    <a href="{{ route('login') }}"
+                        class="mt-3 inline-flex items-center gap-2 px-3 py-1.5 bg-amber-600 text-white text-xs font-semibold rounded-lg hover:bg-amber-700 focus:outline-none focus:ring-2 focus:ring-amber-400 transition-colors">
+                        <i class="fas fa-sync-alt"></i>
+                        Muat Ulang Halaman Login
+                    </a>
+                </div>
+            </div>
+        </div>
+    @endif
 
     <form method="POST" action="{{ route('login') }}" class="space-y-5" x-data="{
         throttled: {{ $isThrottled ? 'true' : 'false' }},

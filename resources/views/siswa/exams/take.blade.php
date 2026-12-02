@@ -66,12 +66,24 @@
         </div>
 
         <!-- Warning Bar (if anti-cheat active) -->
-        @if ($exam->detect_tab_switch || $exam->require_fullscreen || $exam->detect_window_blur || $exam->detect_multiple_screens || $exam->detect_inactivity || $exam->block_keys_and_copy)
+        @if (
+            $exam->detect_tab_switch ||
+                $exam->require_fullscreen ||
+                $exam->detect_window_blur ||
+                $exam->detect_multiple_screens ||
+                $exam->detect_inactivity ||
+                $exam->block_keys_and_copy)
             <div id="warning-bar" class="hidden bg-yellow-500 text-white py-2 px-6 text-center">
                 <i class="fas fa-exclamation-triangle mr-2"></i>
                 <span id="warning-message"></span>
             </div>
         @endif
+
+        <!-- Connection Banner: ditampilkan saat sinkronisasi waktu dengan server gagal -->
+        <div id="connection-banner" class="hidden bg-red-600 text-white py-2 px-6 text-center">
+            <i class="fas fa-wifi mr-2"></i>
+            <span id="connection-message">{{ __('Connection problem, retrying...') }}</span>
+        </div>
 
         <!-- Main Content -->
         <div class="max-w-7xl mx-auto py-6 px-4 sm:px-6 lg:px-8">
@@ -323,46 +335,155 @@
         let inactivityCount = {{ $attempt->inactivity_triggers }};
         let currentQuestionIndex = 0;
         let timeRemaining = 0;
-        let timerInterval;
+        let timerInterval = null;
+        let timerSyncRetryDelay = 3000;
+        let timerSyncRetryTimer = null;
+
+        // Status HTTP yang berarti request TIDAK tercatat di server (limiter / sesi).
+        // Pada kondisi ini counter lokal tidak boleh dinaikkan dan auto-submit
+        // tidak boleh dipicu dari sisi klien.
+        function isUntrackedStatus(status) {
+            return status === 429 || status === 419;
+        }
+
+        // Banner koneksi (jangan auto-submit hanya karena gagal sinkronisasi)
+        function showConnectionBanner(message) {
+            const banner = document.getElementById('connection-banner');
+            const text = document.getElementById('connection-message');
+            if (banner && text) {
+                if (message) {
+                    text.textContent = message;
+                }
+                banner.classList.remove('hidden');
+            }
+        }
+
+        function hideConnectionBanner() {
+            const banner = document.getElementById('connection-banner');
+            if (banner) {
+                banner.classList.add('hidden');
+            }
+            timerSyncRetryDelay = 3000;
+        }
+
+        function scheduleTimerSyncRetry() {
+            if (timerSyncRetryTimer) {
+                clearTimeout(timerSyncRetryTimer);
+            }
+            timerSyncRetryTimer = setTimeout(initTimer, timerSyncRetryDelay);
+            timerSyncRetryDelay = Math.min(timerSyncRetryDelay * 2, 30000);
+        }
 
         // Initialize timer
+        // ✅ FIX: Bila fetch gagal (network/500), JANGAN reset timer ke durasi
+        // penuh dan JANGAN auto-submit. Tampilkan banner lalu retry berkala.
         function initTimer() {
-            fetch(`/${rolePrefix}/attempts/${attemptId}/time-remaining`)
+            fetch(`/${rolePrefix}/attempts/${attemptId}/time-remaining`, {
+                    headers: {
+                        'Accept': 'application/json'
+                    },
+                    cache: 'no-store'
+                })
                 .then(res => {
                     if (!res.ok) {
-                        throw new Error('Failed to fetch remaining time');
+                        throw new Error('Failed to fetch remaining time (HTTP ' + res.status + ')');
                     }
                     return res.json();
                 })
                 .then(data => {
-                    if (data && (data.seconds_remaining !== undefined || data.timeRemaining !== undefined)) {
-                        const serverValue = data.seconds_remaining ?? data.timeRemaining ?? 0;
-                        timeRemaining = Number(serverValue) || 0;
+                    if (!data) {
+                        throw new Error('Empty time response');
+                    }
 
-                        if (data.isTimeUp) {
-                            autoSubmit('Waktu habis!');
+                    // Attempt tidak valid / sudah selesai di tab lain → ikuti server
+                    if (data.success === false) {
+                        if (data.redirect_url) {
+                            window.location.href = data.redirect_url;
                             return;
                         }
-
-                        startTimer();
-                    } else {
-                        console.error('Invalid time data:', data);
-                        timeRemaining = examDuration * 60;
-                        startTimer();
+                        throw new Error('Invalid time response');
                     }
+
+                    if (data.seconds_remaining === undefined && data.timeRemaining === undefined) {
+                        throw new Error('Invalid time data');
+                    }
+
+                    const serverValue = Number(data.seconds_remaining ?? data.timeRemaining ?? 0);
+
+                    // Auto-submit HANYA saat server mengonfirmasi waktu habis
+                    if (data.isTimeUp || serverValue <= 0) {
+                        clearInterval(timerInterval);
+                        timerInterval = null;
+                        autoSubmit('Waktu habis!');
+                        return;
+                    }
+
+                    hideConnectionBanner();
+                    timeRemaining = serverValue;
+                    updateTimerDisplay();
+                    startTimer();
                 })
                 .catch(error => {
                     console.error('Timer fetch error:', error);
-                    timeRemaining = examDuration * 60;
+                    showConnectionBanner('Koneksi bermasalah, mencoba ulang...');
+                    scheduleTimerSyncRetry();
+                });
+        }
+
+        // Verifikasi ke server sebelum auto-submit saat timer lokal habis
+        function verifyTimeUpAndSubmit(message) {
+            fetch(`/${rolePrefix}/attempts/${attemptId}/time-remaining`, {
+                    headers: {
+                        'Accept': 'application/json'
+                    },
+                    cache: 'no-store'
+                })
+                .then(res => {
+                    if (!res.ok) {
+                        throw new Error('Failed to verify time (HTTP ' + res.status + ')');
+                    }
+                    return res.json();
+                })
+                .then(data => {
+                    if (data && data.success === false) {
+                        if (data.redirect_url) {
+                            window.location.href = data.redirect_url;
+                            return;
+                        }
+                        throw new Error('Invalid verification response');
+                    }
+
+                    const serverValue = Number(data.seconds_remaining ?? data.timeRemaining ?? 0);
+
+                    if (data.isTimeUp || serverValue <= 0) {
+                        autoSubmit(message || 'Waktu habis!');
+                        return;
+                    }
+
+                    // Server masih punya waktu → sinkronkan & lanjutkan
+                    hideConnectionBanner();
+                    timeRemaining = serverValue;
+                    updateTimerDisplay();
                     startTimer();
+                })
+                .catch(error => {
+                    console.error('Time verification error:', error);
+                    showConnectionBanner('Koneksi bermasalah, mencoba ulang...');
+                    scheduleTimerSyncRetry();
                 });
         }
 
         function startTimer() {
+            if (timerInterval) {
+                return;
+            }
+
             timerInterval = setInterval(() => {
                 if (timeRemaining <= 0) {
                     clearInterval(timerInterval);
-                    autoSubmit('Waktu habis!');
+                    timerInterval = null;
+                    // ✅ FIX: Jangan langsung submit; wajib konfirmasi server.
+                    verifyTimeUpAndSubmit('Waktu habis!');
                     return;
                 }
 
@@ -519,6 +640,11 @@
 
         function submitExam() {
             clearInterval(timerInterval);
+            timerInterval = null;
+            if (timerSyncRetryTimer) {
+                clearTimeout(timerSyncRetryTimer);
+                timerSyncRetryTimer = null;
+            }
             document.getElementById('submit-form').submit();
         }
 
@@ -590,16 +716,22 @@
             document.addEventListener('webkitfullscreenchange', handleFullscreenExit);
             document.addEventListener('msfullscreenchange', handleFullscreenExit);
         } else if (requireFullscreen && !isFullscreenSupported) {
-            showWarning('Mode layar penuh diwajibkan, namun tidak didukung oleh perangkat/browser Anda. Harap kerjakan dengan jujur.');
+            showWarning(
+                'Mode layar penuh diwajibkan, namun tidak didukung oleh perangkat/browser Anda. Harap kerjakan dengan jujur.'
+            );
         }
 
         // Anti-cheat: Tab switching
+        // ✅ FIX: counter lokal HANYA naik saat server mengonfirmasi pencatatan.
+        // Pada 429/419/5xx/network error: TIDAK menaikkan counter dan TIDAK
+        // memanggil autoSubmit() — auto-submit hanya lewat data.autoSubmitted.
         if (detectTabSwitch) {
             document.addEventListener('visibilitychange', () => {
-                if (document.hidden) {
-                    tabSwitchCount++;
+                if (!document.hidden) {
+                    return;
+                }
 
-                    fetch(`/${rolePrefix}/attempts/${attemptId}/track-tab-switch`, {
+                fetch(`/${rolePrefix}/attempts/${attemptId}/track-tab-switch`, {
                         method: 'POST',
                         headers: {
                             'Content-Type': 'application/json',
@@ -607,79 +739,107 @@
                         }
                     })
                     .then(res => {
+                        if (isUntrackedStatus(res.status)) {
+                            console.warn('Tab switch tidak tercatat (HTTP ' + res.status + ')');
+                            return null;
+                        }
                         if (!res.ok) {
                             throw new Error('Failed to track tab switch');
                         }
                         return res.json();
                     })
                     .then(data => {
+                        if (!data) {
+                            return;
+                        }
                         if (data.autoSubmitted) {
                             autoSubmit('Batas perpindahan tab tercapai!');
-                        } else {
-                            if (typeof data.tabSwitches !== 'undefined') {
-                                tabSwitchCount = data.tabSwitches;
-                            }
-                            showWarning(
-                                `Peringatan! Jangan keluar dari halaman ujian. (${tabSwitchCount}/${maxTabSwitches})`
-                            );
+                            return;
                         }
+
+                        if (typeof data.tabSwitches !== 'undefined') {
+                            tabSwitchCount = data.tabSwitches;
+                        } else {
+                            tabSwitchCount++;
+                        }
+                        showWarning(
+                            `Peringatan! Jangan keluar dari halaman ujian. (${tabSwitchCount}/${maxTabSwitches})`
+                        );
                     })
                     .catch(err => {
                         console.error('Error tracking tab switch:', err);
-                        // Fallback client-side behavior
-                        if (tabSwitchCount >= maxTabSwitches) {
-                            autoSubmit('Batas perpindahan tab tercapai!');
-                        } else {
-                            showWarning(
-                                `Peringatan! Jangan keluar dari halaman ujian. (${tabSwitchCount}/${maxTabSwitches})`
-                            );
-                        }
+                        // Jangan naikkan counter & jangan auto-submit saat gagal.
                     });
-                }
             });
         }
 
         // Anti-cheat: Window focus loss (Window Blur)
+        // ✅ FIX: filter blur internal + debounce agar blur+tab-switch tidak
+        // dihitung ganda di sisi klien. Counter lokal hanya naik saat server
+        // mengonfirmasi; auto-submit hanya lewat data.autoSubmitted.
         if (detectWindowBlur) {
-            window.addEventListener('blur', () => {
-                windowBlurCount++;
+            const WINDOW_BLUR_DEBOUNCE_MS = 1500;
+            let lastWindowBlurReportAt = 0;
 
-                fetch(`/${rolePrefix}/attempts/${attemptId}/track-window-blur`, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
+            window.addEventListener('blur', event => {
+                // Abaikan blur internal bila target masih berada di dokumen.
+                if (event && event.relatedTarget && document.contains(event.relatedTarget)) {
+                    return;
+                }
+
+                // Beri jeda singkat lalu pastikan dokumen benar-benar kehilangan fokus.
+                setTimeout(() => {
+                    if (document.hasFocus()) {
+                        return;
                     }
-                })
-                .then(res => {
-                    if (!res.ok) {
-                        throw new Error('Failed to track window blur');
+
+                    const now = Date.now();
+                    if (now - lastWindowBlurReportAt < WINDOW_BLUR_DEBOUNCE_MS) {
+                        return;
                     }
-                    return res.json();
-                })
-                .then(data => {
-                    if (data.autoSubmitted) {
-                        autoSubmit('Batas keluar aplikasi tercapai!');
-                    } else {
-                        if (typeof data.windowBlurs !== 'undefined') {
-                            windowBlurCount = data.windowBlurs;
-                        }
-                        showWarning(
-                            `Peringatan! Jangan keluar dari jendela aplikasi ujian. (${windowBlurCount}/${maxWindowBlurs})`
-                        );
-                    }
-                })
-                .catch(err => {
-                    console.error('Error tracking window blur:', err);
-                    // Fallback client-side behavior
-                    if (windowBlurCount >= maxWindowBlurs) {
-                        autoSubmit('Batas keluar aplikasi tercapai!');
-                    } else {
-                        showWarning(
-                            `Peringatan! Jangan keluar dari jendela aplikasi ujian. (${windowBlurCount}/${maxWindowBlurs})`
-                        );
-                    }
-                });
+                    lastWindowBlurReportAt = now;
+
+                    fetch(`/${rolePrefix}/attempts/${attemptId}/track-window-blur`, {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')
+                                    .content
+                            }
+                        })
+                        .then(res => {
+                            if (isUntrackedStatus(res.status)) {
+                                console.warn('Window blur tidak tercatat (HTTP ' + res.status + ')');
+                                return null;
+                            }
+                            if (!res.ok) {
+                                throw new Error('Failed to track window blur');
+                            }
+                            return res.json();
+                        })
+                        .then(data => {
+                            if (!data) {
+                                return;
+                            }
+                            if (data.autoSubmitted) {
+                                autoSubmit('Batas keluar aplikasi tercapai!');
+                                return;
+                            }
+
+                            if (typeof data.windowBlurs !== 'undefined') {
+                                windowBlurCount = data.windowBlurs;
+                            } else {
+                                windowBlurCount++;
+                            }
+                            showWarning(
+                                `Peringatan! Jangan keluar dari jendela aplikasi ujian. (${windowBlurCount}/${maxWindowBlurs})`
+                            );
+                        })
+                        .catch(err => {
+                            console.error('Error tracking window blur:', err);
+                            // Jangan naikkan counter & jangan auto-submit saat gagal.
+                        });
+                }, 150);
             });
         }
 
@@ -701,32 +861,32 @@
         function reportMultipleScreens() {
             multipleScreenCount++;
             fetch(`/${rolePrefix}/attempts/${attemptId}/track-multiple-screen`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
-                }
-            })
-            .then(res => {
-                if (!res.ok) {
-                    throw new Error('Failed to track multiple screens');
-                }
-                return res.json();
-            })
-            .then(data => {
-                if (data.autoSubmitted) {
-                    autoSubmit('Layar ganda terdeteksi!');
-                } else {
-                    if (typeof data.multipleScreenDetections !== 'undefined') {
-                        multipleScreenCount = data.multipleScreenDetections;
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
                     }
+                })
+                .then(res => {
+                    if (!res.ok) {
+                        throw new Error('Failed to track multiple screens');
+                    }
+                    return res.json();
+                })
+                .then(data => {
+                    if (data.autoSubmitted) {
+                        autoSubmit('Layar ganda terdeteksi!');
+                    } else {
+                        if (typeof data.multipleScreenDetections !== 'undefined') {
+                            multipleScreenCount = data.multipleScreenDetections;
+                        }
+                        showWarning('Peringatan! Penggunaan layar ganda / monitor tambahan terdeteksi.');
+                    }
+                })
+                .catch(err => {
+                    console.error('Error tracking multiple screens:', err);
                     showWarning('Peringatan! Penggunaan layar ganda / monitor tambahan terdeteksi.');
-                }
-            })
-            .catch(err => {
-                console.error('Error tracking multiple screens:', err);
-                showWarning('Peringatan! Penggunaan layar ganda / monitor tambahan terdeteksi.');
-            });
+                });
         }
 
         // Anti-cheat: User Inactivity
@@ -742,7 +902,9 @@
             // Support touch start and touch move for mobile compatibility
             const activityEvents = ['mousemove', 'mousedown', 'keypress', 'scroll', 'touchstart', 'touchmove', 'click'];
             activityEvents.forEach(evt => {
-                document.addEventListener(evt, resetInactivityTimer, { passive: true });
+                document.addEventListener(evt, resetInactivityTimer, {
+                    passive: true
+                });
             });
 
             resetInactivityTimer();
@@ -751,32 +913,32 @@
         function triggerInactivityViolation() {
             inactivityCount++;
             fetch(`/${rolePrefix}/attempts/${attemptId}/track-inactivity`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
-                }
-            })
-            .then(res => {
-                if (!res.ok) {
-                    throw new Error('Failed to track inactivity');
-                }
-                return res.json();
-            })
-            .then(data => {
-                if (data.autoSubmitted) {
-                    autoSubmit('Anda tidak merespon ujian!');
-                } else {
-                    if (typeof data.inactivityTriggers !== 'undefined') {
-                        inactivityCount = data.inactivityTriggers;
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
                     }
+                })
+                .then(res => {
+                    if (!res.ok) {
+                        throw new Error('Failed to track inactivity');
+                    }
+                    return res.json();
+                })
+                .then(data => {
+                    if (data.autoSubmitted) {
+                        autoSubmit('Anda tidak merespon ujian!');
+                    } else {
+                        if (typeof data.inactivityTriggers !== 'undefined') {
+                            inactivityCount = data.inactivityTriggers;
+                        }
+                        showWarning('Peringatan! Tidak ada aktivitas terdeteksi dalam beberapa menit terakhir.');
+                    }
+                })
+                .catch(err => {
+                    console.error('Error tracking inactivity:', err);
                     showWarning('Peringatan! Tidak ada aktivitas terdeteksi dalam beberapa menit terakhir.');
-                }
-            })
-            .catch(err => {
-                console.error('Error tracking inactivity:', err);
-                showWarning('Peringatan! Tidak ada aktivitas terdeteksi dalam beberapa menit terakhir.');
-            });
+                });
         }
 
         // Anti-cheat: Inspect element, copy-paste, and click blocks
@@ -846,18 +1008,51 @@
             });
         }
 
+        // ✅ FIX: debounce per alasan (minimal 1000ms) agar penekanan berulang
+        // tidak membanjiri endpoint. Request tidak pernah memicu autoSubmit().
+        const KEY_BLOCK_DEBOUNCE_MS = 1000;
+        const lastKeyBlockReportAt = {};
+
         function reportKeyBlock(reason) {
+            const now = Date.now();
+            if (now - (lastKeyBlockReportAt[reason] || 0) < KEY_BLOCK_DEBOUNCE_MS) {
+                return;
+            }
+            lastKeyBlockReportAt[reason] = now;
+
             fetch(`/${rolePrefix}/attempts/${attemptId}/track-key-block`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
-                },
-                body: JSON.stringify({
-                    reason: reason
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
+                    },
+                    body: JSON.stringify({
+                        reason: reason
+                    })
                 })
-            });
-            showWarning(`Tindakan dilarang: ${reason}`);
+                .then(res => {
+                    if (isUntrackedStatus(res.status)) {
+                        // Server sibuk / sesi kedaluwarsa: jangan tampilkan
+                        // peringatan pelanggaran seolah-olah tercatat.
+                        showWarning('Sistem sedang sibuk, aktivitas tidak tercatat.');
+                        return null;
+                    }
+                    if (!res.ok) {
+                        throw new Error('Failed to report key block (HTTP ' + res.status + ')');
+                    }
+                    return res.json().catch(() => ({}));
+                })
+                .then(data => {
+                    if (!data) {
+                        return;
+                    }
+                    showWarning(`Tindakan dilarang: ${reason}`);
+                })
+                .catch(err => {
+                    console.error('Error reporting key block:', err);
+                    // Network error: tidak menaikkan counter, tidak auto-submit.
+                });
+            // ⚠️ reportKeyBlock() tidak pernah memanggil autoSubmit().
         }
 
         function showWarning(message) {

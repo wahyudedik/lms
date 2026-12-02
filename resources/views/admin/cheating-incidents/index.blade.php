@@ -142,15 +142,29 @@
                                                 #{{ $incident->examAttempt?->id ?? '-' }}</p>
                                         </td>
                                         <td class="px-6 py-4 text-xs">
-                                            <p class="text-sm font-semibold text-gray-900">{{ $incident->reason ?? '—' }}</p>
+                                            <p class="text-sm font-semibold text-gray-900">
+                                                {{ $incident->reason ?? '—' }}</p>
                                             @if ($incident->details)
-                                                <div class="grid grid-cols-2 gap-x-4 gap-y-1 text-gray-500 max-w-sm mt-1 bg-gray-50 p-2 rounded">
-                                                    <div>Tab Switch: <span class="font-bold text-gray-800">{{ $incident->details['tab_switches'] ?? '0' }}x</span></div>
-                                                    <div>Keluar App: <span class="font-bold text-gray-800">{{ $incident->details['window_blurs'] ?? '0' }}x</span></div>
-                                                    <div>Fullscreen Exit: <span class="font-bold text-gray-800">{{ $incident->details['fullscreen_exits'] ?? '0' }}x</span></div>
-                                                    <div>Layar Ganda: <span class="font-bold text-gray-800">{{ ($incident->details['multiple_screens'] ?? 0) > 0 ? 'Ya' : 'Tidak' }}</span></div>
-                                                    <div>Inaktivitas: <span class="font-bold text-gray-800">{{ $incident->details['inactivity_triggers'] ?? '0' }}x</span></div>
-                                                    <div>Copy/Inspect: <span class="font-bold text-gray-800">{{ $incident->details['key_blocks'] ?? '0' }}x</span></div>
+                                                <div
+                                                    class="grid grid-cols-2 gap-x-4 gap-y-1 text-gray-500 max-w-sm mt-1 bg-gray-50 p-2 rounded">
+                                                    <div>Tab Switch: <span
+                                                            class="font-bold text-gray-800">{{ $incident->details['tab_switches'] ?? '0' }}x</span>
+                                                    </div>
+                                                    <div>Keluar App: <span
+                                                            class="font-bold text-gray-800">{{ $incident->details['window_blurs'] ?? '0' }}x</span>
+                                                    </div>
+                                                    <div>Fullscreen Exit: <span
+                                                            class="font-bold text-gray-800">{{ $incident->details['fullscreen_exits'] ?? '0' }}x</span>
+                                                    </div>
+                                                    <div>Layar Ganda: <span
+                                                            class="font-bold text-gray-800">{{ ($incident->details['multiple_screens'] ?? 0) > 0 ? 'Ya' : 'Tidak' }}</span>
+                                                    </div>
+                                                    <div>Inaktivitas: <span
+                                                            class="font-bold text-gray-800">{{ $incident->details['inactivity_triggers'] ?? '0' }}x</span>
+                                                    </div>
+                                                    <div>Copy/Inspect: <span
+                                                            class="font-bold text-gray-800">{{ $incident->details['key_blocks'] ?? '0' }}x</span>
+                                                    </div>
                                                 </div>
                                             @endif
                                             @if ($incident->warning_count > 0)
@@ -217,11 +231,17 @@
                                     placeholder="Opsional — catat tindakan yang dilakukan"></textarea>
                             </div>
 
-                            <label class="flex items-center gap-2 text-sm text-gray-700 mb-6">
-                                <input type="checkbox" name="reset_login" value="1"
-                                    class="rounded border-gray-300 text-blue-600 shadow-sm focus:ring-blue-500">
-                                Aktifkan kembali akses login pengguna yang diblokir
-                            </label>
+                            <div class="rounded-lg bg-green-50 border border-green-200 p-3 mb-6">
+                                <p class="text-sm font-semibold text-green-800">
+                                    Akses login pengguna akan diaktifkan kembali secara otomatis saat insiden
+                                    diselesaikan.
+                                </p>
+                                <label class="mt-2 flex items-center gap-2 text-sm text-gray-700">
+                                    <input type="checkbox" name="keep_login_blocked" value="1"
+                                        class="rounded border-gray-300 text-blue-600 shadow-sm focus:ring-blue-500">
+                                    Biarkan user tetap diblokir
+                                </label>
+                            </div>
 
                             <div class="flex justify-end gap-3">
                                 <button type="button" @click="openBulkModal = false"

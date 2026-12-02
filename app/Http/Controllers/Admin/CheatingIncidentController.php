@@ -17,7 +17,11 @@ class CheatingIncidentController extends Controller
     {
         $query = CheatingIncident::with(['user', 'exam', 'examAttempt'])->latest();
 
-        if ($request->filled('status') && in_array($request->status, ['blocked', 'resolved', 'reviewing'])) {
+        if ($request->filled('status') && in_array($request->status, [
+            CheatingIncident::STATUS_BLOCKED,
+            CheatingIncident::STATUS_RESOLVED,
+            CheatingIncident::STATUS_REVIEWING,
+        ], true)) {
             $query->where('status', $request->status);
         }
 
@@ -38,8 +42,8 @@ class CheatingIncidentController extends Controller
 
         $stats = [
             'total' => CheatingIncident::count(),
-            'blocked' => CheatingIncident::where('status', 'blocked')->count(),
-            'resolved' => CheatingIncident::where('status', 'resolved')->count(),
+            'blocked' => CheatingIncident::where('status', CheatingIncident::STATUS_BLOCKED)->count(),
+            'resolved' => CheatingIncident::where('status', CheatingIncident::STATUS_RESOLVED)->count(),
             'blocked_users' => User::whereNotNull('login_blocked_at')->count(),
         ];
 
@@ -65,28 +69,74 @@ class CheatingIncidentController extends Controller
     }
 
     /**
-     * Resolve an incident and optionally reset user login.
+     * Resolve an incident and reset user login.
+     *
+     * Unblocking is now the DEFAULT: the user's login access is restored as
+     * soon as the incident is resolved. Admins can explicitly opt out with
+     * keep_login_blocked=1. The legacy reset_login flag is still accepted for
+     * compatibility with old bookmarked forms.
      */
     public function resolve(Request $request, CheatingIncident $cheatingIncident)
     {
         $request->validate([
             'resolution_notes' => ['nullable', 'string', 'max:1000'],
-            'reset_login' => ['nullable', 'boolean'],
+            // Reset login is the default; keep_login_blocked opts out.
+            'keep_login_blocked' => ['nullable', 'in:0,1,on'],
+            // Accept the legacy HTML checkbox value "on" (no value attribute)
+            // in addition to 0/1, so old bookmarked forms never fail with 422.
+            'reset_login' => ['nullable', 'in:0,1,on'],
         ]);
 
-        if ($cheatingIncident->status === 'resolved') {
+        if ($cheatingIncident->status === CheatingIncident::STATUS_RESOLVED) {
             return back()->with('info', 'Insiden ini sudah ditandai selesai.');
         }
 
         $cheatingIncident->markResolved($request->user(), $request->resolution_notes);
 
-        if ($request->boolean('reset_login') && $cheatingIncident->user) {
-            $cheatingIncident->user->resetLoginBlock($request->user(), $request->resolution_notes);
+        $shouldReset = ! $request->boolean('keep_login_blocked');
+
+        // Legacy compatibility: an explicit reset_login=0/false must be
+        // honoured as "do not reset", even though reset is now the default.
+        if ($request->filled('reset_login') && ! $request->boolean('reset_login')) {
+            $shouldReset = false;
         }
+
+        $unblockSkipped = false;
+
+        if ($shouldReset && $cheatingIncident->user) {
+            // P1: scope the unblock to THIS incident only, preserving the rest
+            // of the audit trail. Returns false when the user was not blocked.
+            $unblockSkipped = ! $cheatingIncident->user->resetLoginBlock(
+                $request->user(),
+                $request->resolution_notes,
+                $cheatingIncident->id
+            );
+        }
+
+        [$flashKey, $flashMessage] = $this->resolveFlashMessage($shouldReset, $unblockSkipped);
 
         return redirect()
             ->route('admin.cheating-incidents.show', $cheatingIncident)
-            ->with('success', 'Insiden berhasil ditandai sebagai selesai.');
+            ->with($flashKey, $flashMessage);
+    }
+
+    /**
+     * Build the flash key/message for resolve() so the status stays accurate:
+     * kept-blocked, skipped (already unblocked) or unblocked.
+     *
+     * @return array{0: string, 1: string}
+     */
+    private function resolveFlashMessage(bool $shouldReset, bool $unblockSkipped): array
+    {
+        if (! $shouldReset) {
+            return ['success', 'Insiden berhasil ditandai sebagai selesai. Akses login pengguna tetap diblokir.'];
+        }
+
+        if ($unblockSkipped) {
+            return ['warning', 'Insiden ditandai selesai, tetapi akun pengguna tidak sedang diblokir — status login tidak berubah.'];
+        }
+
+        return ['success', 'Insiden berhasil ditandai sebagai selesai dan akses login pengguna telah diaktifkan kembali.'];
     }
 
     /**
@@ -98,12 +148,15 @@ class CheatingIncidentController extends Controller
             'incident_ids' => ['required', 'array', 'min:1', 'max:100'],
             'incident_ids.*' => ['required', 'integer', 'exists:cheating_incidents,id'],
             'resolution_notes' => ['nullable', 'string', 'max:1000'],
-            'reset_login' => ['nullable', 'boolean'],
+            // Reset login is the default; keep_login_blocked opts out.
+            'keep_login_blocked' => ['nullable', 'in:0,1,on'],
+            // See resolve(): legacy checkbox submits "on".
+            'reset_login' => ['nullable', 'in:0,1,on'],
         ]);
 
         $incidents = CheatingIncident::with('user')
             ->whereIn('id', $request->incident_ids)
-            ->where('status', '!=', 'resolved')
+            ->where('status', '!=', CheatingIncident::STATUS_RESOLVED)
             ->get();
 
         if ($incidents->isEmpty()) {
@@ -113,27 +166,37 @@ class CheatingIncidentController extends Controller
         DB::transaction(function () use ($incidents, $request) {
             $resolver = $request->user();
             $notes = $request->resolution_notes;
-            $resetLogin = $request->boolean('reset_login');
+
+            // Unblocking is the default behaviour now.
+            $shouldReset = ! $request->boolean('keep_login_blocked');
+
+            // Legacy compatibility: an explicit reset_login=0/false opts out.
+            if ($request->filled('reset_login') && ! $request->boolean('reset_login')) {
+                $shouldReset = false;
+            }
 
             // Bulk update incidents
             CheatingIncident::whereIn('id', $incidents->pluck('id'))
                 ->update([
-                    'status' => 'resolved',
+                    'status' => CheatingIncident::STATUS_RESOLVED,
                     'resolved_by' => $resolver->id,
                     'resolved_at' => now(),
                     'resolution_notes' => $notes,
                 ]);
 
-            if ($resetLogin) {
-                // Collect unique user IDs that are currently blocked
-                $userIds = $incidents
-                    ->filter(fn ($i) => $i->user && $i->user->is_login_blocked)
-                    ->pluck('user_id')
-                    ->unique();
+            if ($shouldReset) {
+                // Group by user so each blocked account is unblocked once.
+                // Non-blocked accounts simply return false inside resetLoginBlock().
+                $byUser = $incidents
+                    ->filter(fn ($i) => $i->user !== null)
+                    ->groupBy('user_id');
 
-                foreach ($userIds as $userId) {
+                foreach ($byUser as $userId => $userIncidents) {
                     $user = User::find($userId);
-                    $user?->resetLoginBlock($resolver, $notes);
+
+                    // P1: pass the opened incident so resetLoginBlock() does not
+                    // silently resolve unrelated active incidents.
+                    $user?->resetLoginBlock($resolver, $notes, $userIncidents->first()->id);
                 }
             }
         });
@@ -150,7 +213,11 @@ class CheatingIncidentController extends Controller
     {
         $query = CheatingIncident::with(['user', 'exam'])->latest();
 
-        if ($request->filled('status') && in_array($request->status, ['blocked', 'resolved', 'reviewing'])) {
+        if ($request->filled('status') && in_array($request->status, [
+            CheatingIncident::STATUS_BLOCKED,
+            CheatingIncident::STATUS_RESOLVED,
+            CheatingIncident::STATUS_REVIEWING,
+        ], true)) {
             $query->where('status', $request->status);
         }
 

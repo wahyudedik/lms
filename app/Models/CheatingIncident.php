@@ -55,6 +55,17 @@ class CheatingIncident extends Model
 {
     use HasFactory;
 
+    /**
+     * Canonical status values.
+     *
+     * Keep `status` and `resolved_at` in sync: User::activeCheatingIncidents()
+     * filters with `whereNull('resolved_at')`, so a row must never advertise
+     * STATUS_RESOLVED while `resolved_at` is still null (and vice versa).
+     */
+    public const STATUS_BLOCKED = 'blocked';
+    public const STATUS_REVIEWING = 'reviewing';
+    public const STATUS_RESOLVED = 'resolved';
+
     protected $fillable = [
         'user_id',
         'exam_id',
@@ -106,12 +117,12 @@ class CheatingIncident extends Model
      */
     public function scopeBlocked($query)
     {
-        return $query->where('status', 'blocked');
+        return $query->where('status', self::STATUS_BLOCKED);
     }
 
     public function scopeResolved($query)
     {
-        return $query->where('status', 'resolved');
+        return $query->where('status', self::STATUS_RESOLVED);
     }
 
     public function scopeRecent($query, int $days = 7)
@@ -124,8 +135,10 @@ class CheatingIncident extends Model
      */
     public function markResolved(?User $resolver = null, ?string $notes = null): bool
     {
+        // Status and resolved_at are always written together so the badge and
+        // the `activeCheatingIncidents()` (whereNull resolved_at) query agree.
         return $this->update([
-            'status' => 'resolved',
+            'status' => self::STATUS_RESOLVED,
             'resolved_by' => $resolver?->id,
             'resolved_at' => now(),
             'resolution_notes' => $notes ?? $this->resolution_notes,
@@ -168,9 +181,9 @@ class CheatingIncident extends Model
     public function getStatusBadgeAttribute(): string
     {
         return match ($this->status) {
-            'blocked' => '<span class="px-2 py-1 text-xs font-semibold rounded bg-red-100 text-red-800">Blocked</span>',
-            'resolved' => '<span class="px-2 py-1 text-xs font-semibold rounded bg-green-100 text-green-800">Resolved</span>',
-            'reviewing' => '<span class="px-2 py-1 text-xs font-semibold rounded bg-yellow-100 text-yellow-800">Reviewing</span>',
+            self::STATUS_BLOCKED => '<span class="px-2 py-1 text-xs font-semibold rounded bg-red-100 text-red-800">Blocked</span>',
+            self::STATUS_RESOLVED => '<span class="px-2 py-1 text-xs font-semibold rounded bg-green-100 text-green-800">Resolved</span>',
+            self::STATUS_REVIEWING => '<span class="px-2 py-1 text-xs font-semibold rounded bg-yellow-100 text-yellow-800">Reviewing</span>',
             default => '<span class="px-2 py-1 text-xs font-semibold rounded bg-gray-100 text-gray-800">Unknown</span>',
         };
     }

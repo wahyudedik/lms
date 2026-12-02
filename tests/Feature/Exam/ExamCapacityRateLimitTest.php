@@ -18,7 +18,8 @@ use Illuminate\Support\Facades\RateLimiter;
  * kapasitas tidak "hilang" di kemudian hari:
  *   - guest verify-token          : 60 request / menit per IP (1 lab = 1 IP NAT)
  *   - login gagal per IP          : 120 / menit (hanya login GAGAL yang dihitung)
- *   - anti-cheat per user         : 60 / menit, bucket `exam-anticheat` terpisah
+ *   - anti-cheat per endpoint     : 120 / menit, bucket TERPISAH tiap endpoint
+ *                                   (named limiter `exam-anticheat`)
  *   - TrackUserActivity           : tidak men-dispatch job untuk route ujian
  */
 
@@ -122,7 +123,7 @@ test('login sukses tidak memakan kuota login gagal per IP', function () {
     expect(RateLimiter::attempts(md5('login127.0.0.1')))->toBe(10);
 });
 
-test('anti-cheat: 60 request per user OK, ke-61 429, dan bucket terpisah dari komentar materi', function () use ($userSignature) {
+test('anti-cheat: 120 request per endpoint per user OK, ke-121 429 JSON, dan bucket terpisah per endpoint', function () use ($userSignature) {
     $guru = User::factory()->create(['role' => 'guru']);
     $siswa = User::factory()->create(['role' => 'siswa', 'is_active' => true]);
 
@@ -153,23 +154,41 @@ test('anti-cheat: 60 request per user OK, ke-61 429, dan bucket terpisah dari ko
     ]);
     $attempt->start();
 
-    $antiCheatKey = 'exam-anticheat'.$userSignature($siswa->id);
+    // Named limiter `exam-anticheat` memakai key
+    // per-user + per-route-name, lalu di-hash md5 oleh ThrottleRequests
+    // (ThrottleRequests::$shouldHashKeys default true).
+    $keyBlockKey = md5('exam-anticheat'.$siswa->id.'|siswa.exams.track-key-block');
+    $windowBlurKey = md5('exam-anticheat'.$siswa->id.'|siswa.exams.track-window-blur');
     $materialKey = $userSignature($siswa->id);
 
-    RateLimiter::clear($antiCheatKey);
+    RateLimiter::clear($keyBlockKey);
+    RateLimiter::clear($windowBlurKey);
     RateLimiter::clear($materialKey);
 
     $this->actingAs($siswa);
 
-    for ($request = 1; $request <= 60; $request++) {
+    for ($request = 1; $request <= 120; $request++) {
         $this->postJson("/siswa/attempts/{$attempt->id}/track-key-block")
             ->assertStatus(200);
     }
 
+    // Request ke-121 ditolak dengan JSON 429 (bukan halaman HTML), sehingga
+    // frontend bisa membedakannya dari pelanggaran sungguhan.
     $this->postJson("/siswa/attempts/{$attempt->id}/track-key-block")
-        ->assertStatus(429);
+        ->assertStatus(429)
+        ->assertJson([
+            'success' => false,
+            'throttled' => true,
+        ]);
 
-    expect(RateLimiter::attempts($antiCheatKey))->toBe(60);
+    expect(RateLimiter::attempts($keyBlockKey))->toBe(120);
+
+    // Endpoint anti-cheat lain punya bucket SENDIRI: 120 request tab-key-block
+    // tidak boleh menghabiskan kuota track-window-blur.
+    $this->postJson("/siswa/attempts/{$attempt->id}/track-window-blur")
+        ->assertStatus(200);
+
+    expect(RateLimiter::attempts($windowBlurKey))->toBe(1);
 
     // Bucket komentar materi memakai key tanpa prefix -> tidak terpengaruh
     // bucket anti-cheat yang sudah penuh.
@@ -177,7 +196,7 @@ test('anti-cheat: 60 request per user OK, ke-61 429, dan bucket terpisah dari ko
         ->assertStatus(302);
 
     expect(RateLimiter::attempts($materialKey))->toBe(1)
-        ->and(RateLimiter::attempts($antiCheatKey))->toBe(60);
+        ->and(RateLimiter::attempts($keyBlockKey))->toBe(120);
 });
 
 test('TrackUserActivity tidak men-dispatch job untuk route ujian, tapi tetap untuk route biasa', function () {

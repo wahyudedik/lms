@@ -597,8 +597,12 @@ class User extends Authenticatable
 
     /**
      * Reset user login block.
+     *
+     * @param  int|null  $incidentId  Resolve only this incident (audit trail
+     *                                friendly). When null the legacy behaviour
+     *                                is kept: every active incident is resolved.
      */
-    public function resetLoginBlock(?User $resolver = null, ?string $resolutionNotes = null): bool
+    public function resetLoginBlock(?User $resolver = null, ?string $resolutionNotes = null, ?int $incidentId = null): bool
     {
         if (! $this->is_login_blocked) {
             return false;
@@ -612,8 +616,17 @@ class User extends Authenticatable
         if ($reset) {
             $notes = $resolutionNotes ?? 'Reset login via admin panel';
 
-            $this->activeCheatingIncidents()->update([
-                'status' => 'resolved',
+            // P1: resolve ONLY the incident the admin actually opened, so other
+            // unresolved incidents stay visible in the audit trail. Without an
+            // incident id we preserve the old behaviour for compatibility.
+            $incidents = $this->activeCheatingIncidents();
+
+            if ($incidentId !== null) {
+                $incidents->whereKey($incidentId);
+            }
+
+            $incidents->update([
+                'status' => CheatingIncident::STATUS_RESOLVED,
                 'resolved_at' => now(),
                 'resolved_by' => $resolver?->id,
                 'resolution_notes' => $notes,
