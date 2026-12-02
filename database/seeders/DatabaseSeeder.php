@@ -23,6 +23,7 @@ class DatabaseSeeder extends Seeder
             ExamSeeder::class,              // 5. Create exams
             ForumSeeder::class,             // 6. Create forum data
             SettingSeeder::class,           // 7. Create settings
+            AntiCheatSettingSeeder::class,  // 7b. Create anti-cheat settings (Opsi C)
             CertificateSeeder::class,       // 8. Create certificates (needs completed enrollments)
             AiConversationSeeder::class,    // 9. Create AI conversations (needs users & courses)
             CourseGroupSeeder::class,       // 10. Create course groups demo data

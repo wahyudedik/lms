@@ -46,3 +46,6 @@ update-blade-routes.sh
 # Artefak lokal / patch sekali-pakai (bukan bagian aplikasi)
 /lms
 /telkom-import-patch/
+
+# stray audit dump (jangan commit)
+lines
