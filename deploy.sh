@@ -119,6 +119,14 @@ if id "www" &>/dev/null; then
 fi
 info "[Auto-Detect] Web User: $WEB_USER"
 
+# Script ini WAJIB dijalankan sebagai root (apt-get/systemctl/chown).
+# Perintah artisan otomatis di-drop ke $WEB_USER oleh run_artisan().
+# JANGAN jalankan git/npm sebagai $WEB_USER — .git dan node_modules milik root.
+if [ "$(id -u)" -ne 0 ]; then
+    error "Jalankan sebagai root: sudo bash deploy.sh"
+    exit 1
+fi
+
 # =============================================================================
 # Helper: jalankan artisan sebagai user web server
 # -----------------------------------------------------------------------------
@@ -172,6 +180,22 @@ fix_permissions() {
     chmod -R 775 storage bootstrap/cache
     chown -R "$WEB_USER:$WEB_USER" storage bootstrap/cache 2>/dev/null \
         || warn "Gagal chown storage/bootstrap/cache. Periksa permission secara manual."
+}
+
+# Pastikan .git/node_modules/vendor milik root (pemilik yang menjalankan deploy).
+# Mencegah EACCES saat git pull / npm ci bila sebelumnya pernah dijalankan
+# dengan user lain (mis. sudo -u www-data).
+ensure_repo_permissions() {
+    if [ -d .git ]; then
+        chown -R root:root .git 2>/dev/null || warn "Gagal chown .git"
+    fi
+    if [ -d node_modules ]; then
+        chown -R root:root node_modules 2>/dev/null || true
+    fi
+    if [ -d vendor ]; then
+        chown -R root:root vendor 2>/dev/null || true
+    fi
+    info "✅ .git/node_modules/vendor milik root"
 }
 
 # Pastikan direktori benar-benar bisa ditulis oleh user web sebelum artisan
@@ -487,11 +511,13 @@ run_artisan down --refresh=15 --retry=60 || true
 # 2. Reset local changes & pull perubahan terbaru dari Git
 # =============================================================================
 info "Mereset perubahan lokal..."
+ensure_repo_permissions
 git checkout -- .
 git clean -fd -e public/.user.ini -e public/.well-known
 
 info "Pulling perubahan terbaru dari git..."
 git pull origin "$GIT_BRANCH" || error "Gagal pull dari git"
+info "✅ HEAD: $(git log -1 --oneline)"
 
 # Pastikan deploy.sh tetap executable setelah pull
 chmod +x "$APP_DIR/deploy.sh"
@@ -531,10 +557,36 @@ info "Building assets (Vite)..."
 $NPM_BIN run build
 
 # =============================================================================
+# 4b. Backup database SEBELUM migrasi
+# =============================================================================
+BACKUP_DIR="/var/backups/koneksi"
+mkdir -p "$BACKUP_DIR" 2>/dev/null || true
+DB_NAME=$(grep -E '^DB_DATABASE=' .env 2>/dev/null | cut -d= -f2- | tr -d '"' | tr -d "'")
+if [ -n "$DB_NAME" ]; then
+    DUMP_FILE="$BACKUP_DIR/pre-deploy-$(date +%F-%H%M%S).sql.gz"
+    if mysqldump --single-transaction --routines --triggers "$DB_NAME" 2>/dev/null | gzip > "$DUMP_FILE"; then
+        info "✅ Backup DB: $DUMP_FILE"
+    else
+        error "Backup DB GAGAL. Deploy dihentikan sebelum migrate (data aman)."
+    fi
+else
+    warn "DB_DATABASE tidak ditemukan di .env — backup DB dilewati (RISIKO)."
+fi
+
+# =============================================================================
 # 5. Jalankan migrasi database
 # =============================================================================
 info "Menjalankan migrasi database..."
 run_artisan migrate --force
+
+# =============================================================================
+# 5b. Seed setting anti-cheat Opsi C (idempoten: Setting::updateOrCreate)
+# =============================================================================
+# Tanpa ini, 9 setting grup 'anti_cheat' tidak ada dan auto-block/pause-resume
+# berperilaku default yang salah. Seeder ini aman dijalankan berulang.
+info "Menjalankan seeder AntiCheatSettingSeeder (Opsi C)..."
+run_artisan db:seed --class=AntiCheatSettingSeeder --force
+info "✅ Setting anti-cheat tersinkron"
 
 # =============================================================================
 # 6. Sinkronkan ulang permission SEBELUM menulis cache Laravel
@@ -598,6 +650,18 @@ check_storage_writable
 # =============================================================================
 info "Menonaktifkan maintenance mode..."
 run_artisan up
+
+# =============================================================================
+# 13b. Verifikasi pasca-deploy
+# =============================================================================
+info "Verifikasi pasca-deploy..."
+AC_ROWS=$(run_artisan tinker --execute="echo \App\Models\Setting::where('group','anti_cheat')->count();" 2>/dev/null | tr -dc '0-9')
+if [ "$AC_ROWS" != "9" ]; then
+    warn "⚠️  Setting anti_cheat = ${AC_ROWS:-0} (harus 9). Jalankan manual:"
+    warn "    sudo -u $WEB_USER $PHP_BIN artisan db:seed --class=AntiCheatSettingSeeder --force"
+else
+    info "✅ 9 setting anti_cheat terverifikasi"
+fi
 
 # =============================================================================
 # Selesai
