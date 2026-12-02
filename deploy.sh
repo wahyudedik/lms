@@ -617,8 +617,16 @@ run_artisan cache:clear
 # 9. Link storage (jika belum)
 # =============================================================================
 info "Memastikan storage link..."
-# public/ umumnya milik root, jadi fallback ke root bila user web tidak bisa.
-run_artisan storage:link 2>/dev/null || $PHP_BIN artisan storage:link 2>/dev/null || true
+# Cek dulu: `artisan storage:link` mengembalikan exit non-zero bila link SUDAH
+# ada ("The [public/storage] link already exists"), yang bukan kondisi fatal.
+# Karena itu link yang sudah ada dilewati sepenuhnya agar langkah ini tidak
+# pernah menggagalkan deploy.
+if [ -L "public/storage" ] || [ -e "public/storage" ]; then
+    info "✅ storage link sudah ada, dilewati"
+else
+    # public/ umumnya milik root, jadi fallback ke root bila user web tidak bisa.
+    run_artisan storage:link 2>/dev/null || $PHP_BIN artisan storage:link 2>/dev/null || true
+fi
 
 # =============================================================================
 # 10. Restart queue worker
@@ -655,13 +663,32 @@ run_artisan up
 # 13b. Verifikasi pasca-deploy
 # =============================================================================
 info "Verifikasi pasca-deploy..."
-AC_ROWS=$(run_artisan tinker --execute="echo \App\Models\Setting::where('group','anti_cheat')->count();" 2>/dev/null | tr -dc '0-9')
-if [ "$AC_ROWS" != "9" ]; then
-    warn "⚠️  Setting anti_cheat = ${AC_ROWS:-0} (harus 9). Jalankan manual:"
-    warn "    sudo -u $WEB_USER $PHP_BIN artisan db:seed --class=AntiCheatSettingSeeder --force"
-else
-    info "✅ 9 setting anti_cheat terverifikasi"
-fi
+# Verifikasi berdasarkan KEY spesifik yang ditulis AntiCheatSettingSeeder, BUKAN
+# jumlah baris per group: tabel settings di production bisa berisi ratusan baris
+# lama dengan group 'anti_cheat', sehingga count() per group menyesatkan.
+# Daftar 9 key WAJIB sama persis dengan database/seeders/AntiCheatSettingSeeder.php.
+# Tinker mencetak "OK:" bila lengkap, atau "OK:key1,key2" berisi key yang MISSING.
+AC_KEYS="'anti_cheat_auto_block','max_inactivity_triggers','max_multiple_screens','anti_cheat_tab_switch_threshold','anti_cheat_window_blur_threshold','anti_cheat_fullscreen_threshold','anti_cheat_key_block_threshold','anti_cheat_self_resume','anti_cheat_guest_pause_autosubmit'"
+AC_RESULT=$(run_artisan tinker --no-ansi --execute="\$keys=[$AC_KEYS]; echo 'OK:' . implode(',', array_values(array_diff(\$keys, \App\Models\Setting::whereIn('key', \$keys)->pluck('key')->all())));" 2>/dev/null \
+    | tr -d '\r' \
+    | sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' \
+    | grep -o 'OK:[^[:space:]]*' \
+    | tail -1 || true)
+case "$AC_RESULT" in
+    "OK:")
+        info "✅ 9 setting anti_cheat lengkap"
+        ;;
+    OK:*)
+        AC_MISSING="${AC_RESULT#OK:}"
+        warn "⚠️  Setting anti_cheat belum lengkap. Key MISSING: $AC_MISSING"
+        warn "    Jalankan manual:"
+        warn "    sudo -u $WEB_USER $PHP_BIN artisan db:seed --class=AntiCheatSettingSeeder --force"
+        ;;
+    *)
+        warn "⚠️  Verifikasi setting anti_cheat gagal dijalankan. Jalankan manual:"
+        warn "    sudo -u $WEB_USER $PHP_BIN artisan db:seed --class=AntiCheatSettingSeeder --force"
+        ;;
+esac
 
 # =============================================================================
 # Selesai
