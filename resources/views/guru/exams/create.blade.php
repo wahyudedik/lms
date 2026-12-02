@@ -199,6 +199,7 @@
                                     class="flex items-center p-3 bg-red-50 rounded-lg border border-red-200 cursor-pointer hover:bg-red-100 transition-colors">
                                     <input type="checkbox" name="require_fullscreen" value="1"
                                         id="require_fullscreen" {{ old('require_fullscreen') ? 'checked' : '' }}
+                                        data-anti-cheat-input="require_fullscreen"
                                         class="rounded border-gray-300 text-red-600 shadow-sm">
                                     <span class="ml-2 text-sm font-semibold text-gray-700">
                                         Wajib Fullscreen
@@ -209,6 +210,7 @@
                                     class="flex items-center p-3 bg-red-50 rounded-lg border border-red-200 cursor-pointer hover:bg-red-100 transition-colors">
                                     <input type="checkbox" name="detect_tab_switch" value="1"
                                         id="detect_tab_switch" {{ old('detect_tab_switch') ? 'checked' : '' }}
+                                        data-anti-cheat-input="detect_tab_switch"
                                         class="rounded border-gray-300 text-red-600 shadow-sm">
                                     <span class="ml-2 text-sm font-semibold text-gray-700">
                                         Deteksi Perpindahan Tab
@@ -219,6 +221,7 @@
                                     class="flex items-center p-3 bg-red-50 rounded-lg border border-red-200 cursor-pointer hover:bg-red-100 transition-colors">
                                     <input type="checkbox" name="detect_window_blur" value="1"
                                         id="detect_window_blur" {{ old('detect_window_blur') ? 'checked' : '' }}
+                                        data-anti-cheat-input="detect_window_blur"
                                         class="rounded border-gray-300 text-red-600 shadow-sm">
                                     <span class="ml-2 text-sm font-semibold text-gray-700">
                                         Deteksi Keluar Jendela Aplikasi (Focus Loss)
@@ -228,7 +231,9 @@
                                 <label
                                     class="flex items-center p-3 bg-red-50 rounded-lg border border-red-200 cursor-pointer hover:bg-red-100 transition-colors">
                                     <input type="checkbox" name="detect_multiple_screens" value="1"
-                                        id="detect_multiple_screens" {{ old('detect_multiple_screens') ? 'checked' : '' }}
+                                        id="detect_multiple_screens"
+                                        {{ old('detect_multiple_screens') ? 'checked' : '' }}
+                                        data-anti-cheat-input="detect_multiple_screens"
                                         class="rounded border-gray-300 text-red-600 shadow-sm">
                                     <span class="ml-2 text-sm font-semibold text-gray-700">
                                         Deteksi Layar Ganda (Multiple Monitor)
@@ -239,6 +244,7 @@
                                     class="flex items-center p-3 bg-red-50 rounded-lg border border-red-200 cursor-pointer hover:bg-red-100 transition-colors">
                                     <input type="checkbox" name="detect_inactivity" value="1"
                                         id="detect_inactivity" {{ old('detect_inactivity') ? 'checked' : '' }}
+                                        data-anti-cheat-input="detect_inactivity"
                                         class="rounded border-gray-300 text-red-600 shadow-sm">
                                     <span class="ml-2 text-sm font-semibold text-gray-700">
                                         Deteksi Tidak Merespon (User Inactivity)
@@ -249,6 +255,7 @@
                                     class="flex items-center p-3 bg-red-50 rounded-lg border border-red-200 cursor-pointer hover:bg-red-100 transition-colors">
                                     <input type="checkbox" name="block_keys_and_copy" value="1"
                                         id="block_keys_and_copy" {{ old('block_keys_and_copy') ? 'checked' : '' }}
+                                        data-anti-cheat-input="block_keys_and_copy"
                                         class="rounded border-gray-300 text-red-600 shadow-sm">
                                     <span class="ml-2 text-sm font-semibold text-gray-700">
                                         Blokir Klik Kanan, Copy-Paste, & Inspect
@@ -258,37 +265,66 @@
 
                             <div class="space-y-4">
                                 <div id="tab_switch_settings" class="{{ old('detect_tab_switch') ? '' : 'hidden' }}">
-                                    <label for="max_tab_switches" class="block text-sm font-semibold text-gray-700 mb-2">
-                                        <i class="fas fa-exclamation-triangle text-gray-400 mr-1"></i>Maksimal Perpindahan Tab
+                                    <label for="max_tab_switches"
+                                        class="block text-sm font-semibold text-gray-700 mb-2">
+                                        <i class="fas fa-exclamation-triangle text-gray-400 mr-1"></i>Maksimal
+                                        Perpindahan Tab
                                     </label>
                                     <input type="number" name="max_tab_switches" id="max_tab_switches"
-                                        value="{{ old('max_tab_switches', 3) }}" min="1"
+                                        value="{{ old('max_tab_switches', 3) }}" min="3"
+                                        data-anti-cheat-input="max_tab_switches"
                                         class="block w-full md:w-1/2 px-4 py-2.5 rounded-lg border border-gray-300 shadow-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500 focus:ring-opacity-50 transition-all duration-150">
                                     <p class="text-sm text-gray-500 mt-1">
-                                        {{ __('The exam will be automatically submitted after reaching') }}
-                                        batas ini.</p>
+                                        Setelah batas ini terlampaui, ujian akan DIJEDA dan akun diblokir sementara
+                                        (minimal 3×).</p>
                                 </div>
 
-                                <div id="window_blur_settings" class="{{ old('detect_window_blur') ? '' : 'hidden' }}">
-                                    <label for="max_window_blurs" class="block text-sm font-semibold text-gray-700 mb-2">
-                                        <i class="fas fa-window-restore text-gray-400 mr-1"></i>Maksimal Keluar Aplikasi
+                                <div id="window_blur_settings"
+                                    class="{{ old('detect_window_blur') ? '' : 'hidden' }}">
+                                    <label for="max_window_blurs"
+                                        class="block text-sm font-semibold text-gray-700 mb-2">
+                                        <i class="fas fa-window-restore text-gray-400 mr-1"></i>Maksimal Keluar
+                                        Aplikasi
                                     </label>
                                     <input type="number" name="max_window_blurs" id="max_window_blurs"
-                                        value="{{ old('max_window_blurs', 3) }}" min="1"
+                                        value="{{ old('max_window_blurs', 3) }}" min="3"
+                                        data-anti-cheat-input="max_window_blurs"
                                         class="block w-full md:w-1/2 px-4 py-2.5 rounded-lg border border-gray-300 shadow-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500 focus:ring-opacity-50 transition-all duration-150">
-                                    <p class="text-sm text-gray-500 mt-1">Ujian akan dikumpulkan otomatis jika keluar aplikasi melebihi batas ini.</p>
+                                    <p class="text-sm text-gray-500 mt-1">Ujian akan dijeda & akun diblokir sementara
+                                        jika keluar aplikasi melebihi batas ini (minimal 3×).</p>
+                                </div>
+
+                                <div id="multiple_screen_settings"
+                                    class="{{ old('detect_multiple_screens') ? '' : 'hidden' }}">
+                                    <label for="max_multiple_screens"
+                                        class="block text-sm font-semibold text-gray-700 mb-2">
+                                        <i class="fas fa-desktop text-gray-400 mr-1"></i>Maksimal Deteksi Layar Ganda
+                                    </label>
+                                    <input type="number" name="max_multiple_screens" id="max_multiple_screens"
+                                        value="{{ old('max_multiple_screens', 2) }}" min="2" max="10"
+                                        data-anti-cheat-input="max_multiple_screens"
+                                        class="block w-full md:w-1/2 px-4 py-2.5 rounded-lg border border-gray-300 shadow-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500 focus:ring-opacity-50 transition-all duration-150">
+                                    <p class="text-sm text-gray-500 mt-1">Ujian akan dijeda & akun diblokir sementara
+                                        bila monitor tambahan terdeteksi melebihi batas ini (minimal 2×, maksimal 10×).
+                                    </p>
                                 </div>
 
                                 <div id="inactivity_settings" class="{{ old('detect_inactivity') ? '' : 'hidden' }}">
-                                    <label for="max_inactivity_minutes" class="block text-sm font-semibold text-gray-700 mb-2">
-                                        <i class="fas fa-user-clock text-gray-400 mr-1"></i>Batas Waktu Inaktivitas (menit)
+                                    <label for="max_inactivity_minutes"
+                                        class="block text-sm font-semibold text-gray-700 mb-2">
+                                        <i class="fas fa-user-clock text-gray-400 mr-1"></i>Batas Waktu Inaktivitas
+                                        (menit)
                                     </label>
                                     <input type="number" name="max_inactivity_minutes" id="max_inactivity_minutes"
                                         value="{{ old('max_inactivity_minutes', 3) }}" min="1"
+                                        data-anti-cheat-input="max_inactivity_minutes"
                                         class="block w-full md:w-1/2 px-4 py-2.5 rounded-lg border border-gray-300 shadow-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500 focus:ring-opacity-50 transition-all duration-150">
-                                    <p class="text-sm text-gray-500 mt-1">Ujian akan dikumpulkan otomatis jika tidak ada aktivitas selama waktu ini.</p>
+                                    <p class="text-sm text-gray-500 mt-1">Ujian akan dijeda & akun diblokir sementara
+                                        jika tidak ada aktivitas selama waktu ini.</p>
                                 </div>
                             </div>
+
+                            <x-anti-cheat-info :policy="$antiCheatPolicy" :live="true" class="mt-4" />
                         </div>
 
                         <!-- Publish Settings -->
@@ -329,6 +365,14 @@
                 const settings = document.getElementById('tab_switch_settings');
                 settings.classList.toggle('hidden', !this.checked);
             });
+
+            const multipleScreenToggle = document.getElementById('detect_multiple_screens');
+            if (multipleScreenToggle) {
+                multipleScreenToggle.addEventListener('change', function() {
+                    document.getElementById('multiple_screen_settings')
+                        .classList.toggle('hidden', !this.checked);
+                });
+            }
 
             document.getElementById('detect_window_blur').addEventListener('change', function() {
                 const settings = document.getElementById('window_blur_settings');

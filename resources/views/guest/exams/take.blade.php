@@ -36,13 +36,58 @@
             </div>
         </div>
 
+        <!-- Banner Pelanggaran Anti-Cheat (OPSI C) -->
+        <div id="violation-banner" class="hidden border-b border-amber-200 py-2 px-6 text-center">
+            <div
+                class="max-w-7xl mx-auto flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-sm font-semibold">
+                <span class="inline-flex items-center gap-1">
+                    <i class="fas fa-triangle-exclamation"></i>
+                    <span id="violation-label">Pelanggaran</span>
+                </span>
+                <span id="violation-count" class="rounded-full bg-white/70 px-2 py-0.5">0/0</span>
+                <span id="violation-hint" class="font-normal">Jaga fokus pada halaman ujian.</span>
+            </div>
+        </div>
+
         <!-- Warning Bar (if anti-cheat active) -->
-        @if ($exam->detect_tab_switch || $exam->require_fullscreen)
+        @if (
+            $exam->detect_tab_switch ||
+                $exam->require_fullscreen ||
+                $exam->detect_window_blur ||
+                $exam->detect_multiple_screens ||
+                $exam->detect_inactivity ||
+                $exam->block_keys_and_copy)
             <div id="warning-bar" class="hidden bg-yellow-500 text-white py-2 px-6 text-center">
                 <i class="fas fa-exclamation-triangle mr-2"></i>
                 <span id="warning-message"></span>
             </div>
         @endif
+
+        <!-- Overlay DIJEDA (OPSI C): guest menunggu pengawas / ujian dihentikan -->
+        <div id="paused-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-gray-900/75 px-4">
+            <div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+                <div class="flex items-center gap-3">
+                    <span class="flex h-11 w-11 items-center justify-center rounded-full bg-red-100 text-red-600">
+                        <i class="fas fa-pause text-lg"></i>
+                    </span>
+                    <div>
+                        <h2 id="paused-title" class="text-lg font-bold text-gray-900">Ujian Dijeda</h2>
+                        <p class="text-xs text-gray-500">Ujian Anda dihentikan sementara.</p>
+                    </div>
+                </div>
+                <div class="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">
+                    <p><span class="font-semibold">Pelanggaran:</span> <span id="paused-reason">-</span></p>
+                    <p class="mt-1"><span class="font-semibold">Jumlah:</span> <span id="paused-count">0/0</span></p>
+                </div>
+                <p id="paused-instruction" class="mt-4 text-sm text-gray-700">
+                    Ujian dihentikan karena pelanggaran berulang. Hubungi pengawas.
+                </p>
+                <button type="button" id="paused-reload"
+                    class="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700">
+                    <i class="fas fa-rotate-right"></i> Muat Ulang
+                </button>
+            </div>
+        </div>
 
         <!-- Main Content -->
         <div class="max-w-7xl mx-auto py-6 px-4 sm:px-6 lg:px-8">
@@ -270,10 +315,220 @@
         const requireFullscreen = {{ $exam->require_fullscreen ? 'true' : 'false' }};
         const detectTabSwitch = {{ $exam->detect_tab_switch ? 'true' : 'false' }};
         const maxTabSwitches = {{ $exam->max_tab_switches ?? 999 }};
+        const detectWindowBlur = {{ $exam->detect_window_blur ? 'true' : 'false' }};
+        const detectMultipleScreens = {{ $exam->detect_multiple_screens ? 'true' : 'false' }};
+        const detectInactivity = {{ $exam->detect_inactivity ? 'true' : 'false' }};
+        const maxInactivityMinutes = {{ $exam->max_inactivity_minutes ?? 999 }};
+        const blockKeysAndCopy = {{ $exam->block_keys_and_copy ? 'true' : 'false' }};
         let tabSwitchCount = {{ $attempt->tab_switches }};
         let currentQuestionIndex = 0;
         let timeRemaining = 0;
         let timerInterval;
+
+        // ===== OPSI C: state anti-cheat (banner + pause) =====
+        const antiCheatCounters = {
+            tab_switch: {
+                label: 'Perpindahan tab',
+                count: {{ (int) $attempt->tab_switches }},
+                threshold: {{ $attempt->effectiveThreshold('tab_switch') }},
+                action: 'pause_block'
+            },
+            window_blur: {
+                label: 'Keluar jendela ujian',
+                count: {{ (int) $attempt->window_blurs }},
+                threshold: {{ $attempt->effectiveThreshold('window_blur') }},
+                action: 'pause_block'
+            },
+            multiple_screen: {
+                label: 'Layar ganda terdeteksi',
+                count: {{ (int) $attempt->multiple_screen_detections }},
+                threshold: {{ $attempt->effectiveThreshold('multiple_screen') }},
+                action: 'pause_block'
+            },
+            inactivity: {
+                label: 'Tidak ada aktivitas',
+                count: {{ (int) $attempt->inactivity_triggers }},
+                threshold: {{ $attempt->effectiveThreshold('inactivity') }},
+                action: 'pause_block'
+            },
+            fullscreen_exit: {
+                label: 'Keluar mode layar penuh',
+                count: {{ (int) $attempt->fullscreen_exits }},
+                threshold: {{ $attempt->effectiveThreshold('fullscreen_exit') }},
+                action: 'warning'
+            },
+            key_block: {
+                label: 'Shortcut/copy diblokir',
+                count: {{ (int) $attempt->key_blocks }},
+                threshold: {{ $attempt->effectiveThreshold('key_block') }},
+                action: 'warning'
+            }
+        };
+        window.__attemptPaused = false;
+
+        function formatDuration(totalSeconds) {
+            const safe = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+            const minutes = Math.floor(safe / 60);
+            const seconds = safe % 60;
+            return `${minutes}:${seconds.toString().padStart(2, '0')}`;
+        }
+
+        function updateViolationBanner(data) {
+            if (!data || !data.type) {
+                return;
+            }
+
+            const meta = antiCheatCounters[data.type] || {};
+            const label = data.label || meta.label || 'Pelanggaran';
+            const count = Number(data.count ?? 0);
+            const threshold = Number(data.threshold ?? meta.threshold ?? 0);
+            const remaining = Number(data.remaining ?? Math.max(0, threshold - count));
+            const isPauseAction = (data.action || meta.action) === 'pause_block';
+
+            antiCheatCounters[data.type] = Object.assign({}, meta, {
+                label: label,
+                count: count,
+                threshold: threshold,
+                action: data.action || meta.action || 'warning'
+            });
+
+            if (count <= 0 || threshold <= 0) {
+                return;
+            }
+
+            const banner = document.getElementById('violation-banner');
+            const countEl = document.getElementById('violation-count');
+            const labelEl = document.getElementById('violation-label');
+            const hintEl = document.getElementById('violation-hint');
+            if (!banner) {
+                return;
+            }
+
+            if (labelEl) {
+                labelEl.textContent = label;
+            }
+            if (countEl) {
+                countEl.textContent = count + '/' + threshold;
+            }
+            if (hintEl) {
+                hintEl.textContent = remaining <= 0 ?
+                    (isPauseAction ? 'Ujian dijeda karena pelanggaran.' : 'Batas tercapai — dicatat sebagai peringatan.') :
+                    'Peringatan ' + count + '/' + threshold + ' — ' + remaining + '× lagi ujian ' + (
+                        isPauseAction ? 'dijeda.' : 'tercatat sebagai peringatan.');
+            }
+
+            banner.classList.remove('hidden', 'bg-amber-50', 'bg-amber-100', 'bg-red-100', 'text-amber-700',
+                'text-amber-800', 'text-red-800', 'border-amber-200', 'border-red-200');
+            if (remaining <= 0) {
+                banner.classList.add('bg-red-100', 'text-red-800', 'border-red-200');
+            } else if (remaining <= 1) {
+                banner.classList.add('bg-amber-100', 'text-amber-800', 'border-amber-200');
+            } else {
+                banner.classList.add('bg-amber-50', 'text-amber-700', 'border-amber-200');
+            }
+            banner.classList.remove('hidden');
+
+            if (data.type === 'tab_switch') {
+                tabSwitchCount = count;
+            }
+        }
+
+        /**
+         * OPSI C: attempt guest dijeda / dihentikan.
+         * - paused=true  → tampilkan instruksi menunggu pengawas (tanpa redirect).
+         * - submitted    → tampilkan "Ujian dihentikan" lalu kembali ke review.
+         */
+        function handleAttemptPaused(data) {
+            window.__attemptPaused = true;
+            clearInterval(timerInterval);
+            timerInterval = null;
+
+            const type = data && data.type ? data.type : null;
+            const meta = (type && antiCheatCounters[type]) || {};
+            const label = (data && data.label) || meta.label || 'Pelanggaran anti-cheat';
+            const count = Number((data && data.count) ?? meta.count ?? 0);
+            const threshold = Number((data && data.threshold) ?? meta.threshold ?? 0);
+            const submitted = data && (data.action === 'submitted' || data.auto_submitted === true ||
+                data.status === 'submitted');
+
+            const displayEl = document.getElementById('timer-display');
+            if (displayEl) {
+                displayEl.textContent = submitted ? 'DIHENTIKAN' : 'DIJEDA';
+            }
+
+            const titleEl = document.getElementById('paused-title');
+            if (titleEl) {
+                titleEl.textContent = submitted ? 'Ujian Dihentikan' : 'Ujian Dijeda';
+            }
+            const reasonEl = document.getElementById('paused-reason');
+            if (reasonEl) {
+                reasonEl.textContent = label;
+            }
+            const countEl = document.getElementById('paused-count');
+            if (countEl) {
+                countEl.textContent = threshold > 0 ? count + '/' + threshold : String(count);
+            }
+            const instructionEl = document.getElementById('paused-instruction');
+            if (instructionEl) {
+                instructionEl.textContent = submitted ?
+                    'Ujian dihentikan karena pelanggaran berulang. Hubungi pengawas.' :
+                    'Ujian dijeda. Hubungi pengawas untuk melanjutkan. Sisa waktu Anda tersimpan.';
+            }
+
+            const modal = document.getElementById('paused-modal');
+            if (modal) {
+                modal.classList.remove('hidden');
+                modal.classList.add('flex');
+            }
+
+            if (submitted) {
+                setTimeout(function() {
+                    window.location.href = '{{ route('guest.exams.review', $attempt->id) }}';
+                }, 2500);
+            }
+        }
+
+        /**
+         * Kirim pelanggaran ke endpoint guest yang BENAR + perbarui banner.
+         * Respons: {type,count,threshold,remaining,action,paused,auto_submitted}
+         */
+        function reportViolation(type, opts) {
+            const options = opts || {};
+            return fetch(`/exam/attempt/${attemptId}/violation`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
+                    },
+                    body: JSON.stringify({
+                        type: type
+                    })
+                })
+                .then(res => {
+                    if (!res.ok) {
+                        throw new Error('Violation request failed (HTTP ' + res.status + ')');
+                    }
+                    return res.json();
+                })
+                .then(data => {
+                    if (!data) {
+                        return null;
+                    }
+                    updateViolationBanner(data);
+                    if (data.paused || data.auto_submitted || data.action === 'paused' || data.action ===
+                        'submitted') {
+                        handleAttemptPaused(data);
+                    } else if (options.warning && data.message) {
+                        showWarning(data.message);
+                    }
+                    return data;
+                })
+                .catch(err => {
+                    console.error('Error reporting violation:', err);
+                    return null;
+                });
+        }
 
         const i18n = {
             confirmSubmitTitle: @json(__('Submit Exam?')),
@@ -289,10 +544,24 @@
         };
 
         // Initialize timer
+        // ✅ OPSI C: endpoint guest yang benar (bukan endpoint siswa).
         function initTimer() {
-            fetch(`/siswa/attempts/${attemptId}/time-remaining`)
+            fetch(`/exam/attempt/${attemptId}/time-remaining`, {
+                    headers: {
+                        'Accept': 'application/json'
+                    },
+                    cache: 'no-store'
+                })
                 .then(res => res.json())
                 .then(data => {
+                    if (data && data.paused === true) {
+                        handleAttemptPaused(data);
+                        return;
+                    }
+                    if (data && data.success === false && data.redirect_url) {
+                        window.location.href = data.redirect_url;
+                        return;
+                    }
                     if (data && data.seconds_remaining !== undefined) {
                         timeRemaining = data.seconds_remaining;
                         startTimer();
@@ -312,6 +581,9 @@
         }
 
         function startTimer() {
+            if (window.__attemptPaused || timerInterval) {
+                return;
+            }
             timerInterval = setInterval(() => {
                 if (timeRemaining <= 0) {
                     clearInterval(timerInterval);
@@ -451,6 +723,10 @@
         }
 
         function autoSubmit(reason) {
+            // OPSI C: attempt yang dijeda/dihentikan tidak boleh submit ulang.
+            if (window.__attemptPaused) {
+                return;
+            }
             Swal.fire({
                 title: reason,
                 text: i18n.autoSubmitText,
@@ -478,39 +754,119 @@
             requestFullscreen();
 
             document.addEventListener('fullscreenchange', () => {
-                if (!document.fullscreenElement) {
+                if (!document.fullscreenElement && !window.__attemptPaused) {
                     showWarning(i18n.fullscreenWarning);
-                    fetch(`/siswa/attempts/${attemptId}/track-fullscreen-exit`, {
-                        method: 'POST',
-                        headers: {
-                            'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
-                        }
-                    });
+                    // ✅ OPSI C: pakai endpoint violation guest yang benar.
+                    reportViolation('fullscreen_exit');
                     requestFullscreen();
                 }
             });
         }
 
-        // Anti-cheat: Tab switching
+        // Anti-cheat: Tab switching (pelanggaran BERAT → pause + blokir)
         if (detectTabSwitch) {
             document.addEventListener('visibilitychange', () => {
-                if (document.hidden) {
-                    tabSwitchCount++;
+                if (!document.hidden || window.__attemptPaused) {
+                    return;
+                }
 
-                    fetch(`/siswa/attempts/${attemptId}/track-tab-switch`, {
-                        method: 'POST',
-                        headers: {
-                            'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
-                        }
-                    });
-
-                    if (tabSwitchCount >= maxTabSwitches) {
-                        autoSubmit(i18n.tabLimitTitle);
-                    } else {
-                        let warningText = i18n.warningTemplate.replace(':current', tabSwitchCount)
-                            .replace(':max', maxTabSwitches);
-                        showWarning(warningText);
+                // ✅ OPSI C: counter & keputusan sepenuhnya ditentukan server.
+                reportViolation('tab_switch').then(data => {
+                    if (!data || window.__attemptPaused) {
+                        return;
                     }
+                    const current = Number(data.count ?? tabSwitchCount);
+                    if (data.action === 'warning') {
+                        showWarning(i18n.warningTemplate.replace(':current', current)
+                            .replace(':max', Number(data.threshold ?? maxTabSwitches)));
+                    }
+                });
+            });
+        }
+
+        // Anti-cheat: Window blur (pelanggaran BERAT)
+        if (detectWindowBlur) {
+            const WINDOW_BLUR_DEBOUNCE_MS = 1500;
+            let lastBlurAt = 0;
+
+            window.addEventListener('blur', event => {
+                if (event && event.relatedTarget && document.contains(event.relatedTarget)) {
+                    return;
+                }
+                setTimeout(() => {
+                    if (document.hasFocus() || window.__attemptPaused) {
+                        return;
+                    }
+                    const now = Date.now();
+                    if (now - lastBlurAt < WINDOW_BLUR_DEBOUNCE_MS) {
+                        return;
+                    }
+                    lastBlurAt = now;
+                    reportViolation('window_blur');
+                }, 150);
+            });
+        }
+
+        // Anti-cheat: Multiple screens / dual monitor (pelanggaran BERAT)
+        if (detectMultipleScreens) {
+            const checkMultipleScreens = () => {
+                if (window.__attemptPaused) {
+                    return;
+                }
+                if (window.screen && window.screen.isExtended) {
+                    reportViolation('multiple_screen');
+                }
+            };
+            if (window.screen && typeof window.screen.isExtended !== 'undefined') {
+                checkMultipleScreens();
+                window.screen.addEventListener('change', checkMultipleScreens);
+            }
+        }
+
+        // Anti-cheat: Inactivity (pelanggaran BERAT)
+        if (detectInactivity) {
+            let inactivityTimeout;
+            const inactivityMs = maxInactivityMinutes * 60 * 1000;
+            const resetInactivityTimer = () => {
+                clearTimeout(inactivityTimeout);
+                inactivityTimeout = setTimeout(() => {
+                    if (!window.__attemptPaused) {
+                        reportViolation('inactivity');
+                    }
+                }, inactivityMs);
+            };
+            ['mousemove', 'mousedown', 'keypress', 'scroll', 'touchstart', 'touchmove', 'click'].forEach(evt => {
+                document.addEventListener(evt, resetInactivityTimer, {
+                    passive: true
+                });
+            });
+            resetInactivityTimer();
+        }
+
+        // Anti-cheat: Shortcut/copy (pelanggaran RINGAN → peringatan saja)
+        // ✅ OPSI C: kirim semua tipe pelanggaran ke endpoint violation.
+        if (blockKeysAndCopy) {
+            const KEY_BLOCK_DEBOUNCE_MS = 1000;
+            let lastKeyBlockAt = 0;
+            const reportKeyBlock = () => {
+                const now = Date.now();
+                if (now - lastKeyBlockAt < KEY_BLOCK_DEBOUNCE_MS || window.__attemptPaused) {
+                    return;
+                }
+                lastKeyBlockAt = now;
+                reportViolation('key_block', {
+                    warning: true
+                });
+            };
+
+            document.addEventListener('keydown', e => {
+                const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
+                const cmdOrCtrl = isMac ? e.metaKey : e.ctrlKey;
+                if (e.keyCode === 123 || e.key === 'F12' || (cmdOrCtrl && e.shiftKey && ['i', 'I', 'j', 'J', 'c',
+                        'C'
+                    ].includes(e.key)) || (cmdOrCtrl && ['u', 'U', 's', 'S', 'p', 'P'].includes(e.key))) {
+                    e.preventDefault();
+                    reportKeyBlock();
                 }
             });
         }
@@ -528,8 +884,40 @@
         }
 
         // Prevent right-click and copy
-        document.addEventListener('contextmenu', e => e.preventDefault());
-        document.addEventListener('copy', e => e.preventDefault());
+        document.addEventListener('contextmenu', e => {
+            e.preventDefault();
+            if (blockKeysAndCopy) {
+                reportViolation('key_block', {
+                    warning: true
+                });
+            }
+        });
+        document.addEventListener('copy', e => {
+            e.preventDefault();
+            if (blockKeysAndCopy) {
+                reportViolation('key_block', {
+                    warning: true
+                });
+            }
+        });
+
+        // Tombol Muat Ulang pada overlay DIJEDA/DIHENTIKAN.
+        const pausedReloadBtn = document.getElementById('paused-reload');
+        if (pausedReloadBtn) {
+            pausedReloadBtn.addEventListener('click', function() {
+                window.location.reload();
+            });
+        }
+
+        // Banner awal (bila counter pelanggaran sudah > 0 saat halaman dimuat).
+        Object.keys(antiCheatCounters).forEach(function(key) {
+            const meta = antiCheatCounters[key] || {};
+            if (Number(meta.count || 0) > 0) {
+                updateViolationBanner(Object.assign({
+                    type: key
+                }, meta));
+            }
+        });
 
         // Initialize
         initTimer();

@@ -277,22 +277,10 @@
                                 class="text-sm font-semibold text-gray-900">{{ __('Tampilkan Jawaban Benar') }}</span>
                         </div>
 
-                        <div class="flex items-center p-3 bg-red-50 rounded-lg border border-red-200">
-                            <i
-                                class="fas fa-{{ $exam->require_fullscreen ? 'check-circle text-green-500' : 'times-circle text-gray-400' }} mr-2"></i>
-                            <span class="text-sm font-semibold text-gray-900">{{ __('Wajib Fullscreen') }}</span>
-                        </div>
+                    </div>
 
-                        <div class="flex items-center p-3 bg-red-50 rounded-lg border border-red-200">
-                            <i
-                                class="fas fa-{{ $exam->detect_tab_switch ? 'check-circle text-green-500' : 'times-circle text-gray-400' }} mr-2"></i>
-                            <span
-                                class="text-sm font-semibold text-gray-900">{{ __('Deteksi Perpindahan Tab') }}</span>
-                            @if ($exam->detect_tab_switch)
-                                <span
-                                    class="ml-2 text-xs text-gray-500">({{ __('Max: :countx', ['count' => $exam->max_tab_switches]) }})</span>
-                            @endif
-                        </div>
+                    <div class="mt-6">
+                        <x-anti-cheat-info :policy="$antiCheatPolicy" :live="false" />
                     </div>
                 </div>
             </div>

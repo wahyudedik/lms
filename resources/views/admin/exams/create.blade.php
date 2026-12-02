@@ -27,7 +27,8 @@
 
                             <div class="mb-6">
                                 <label for="course_id" class="block text-sm font-semibold text-gray-700 mb-2">
-                                    <i class="fas fa-book text-gray-400 mr-1"></i>{{ __('Kursus') }} <span class="text-red-500">*</span>
+                                    <i class="fas fa-book text-gray-400 mr-1"></i>{{ __('Kursus') }} <span
+                                        class="text-red-500">*</span>
                                 </label>
                                 <select name="course_id" id="course_id" required
                                     class="block w-full px-4 py-2.5 rounded-lg border border-gray-300 shadow-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500 focus:ring-opacity-50 transition-all duration-150">
@@ -46,9 +47,11 @@
 
                             <div class="mb-6">
                                 <label for="title" class="block text-sm font-semibold text-gray-700 mb-2">
-                                    <i class="fas fa-heading text-gray-400 mr-1"></i>{{ __('Exam Title') }} <span class="text-red-500">*</span>
+                                    <i class="fas fa-heading text-gray-400 mr-1"></i>{{ __('Exam Title') }} <span
+                                        class="text-red-500">*</span>
                                 </label>
-                                <input type="text" name="title" id="title" value="{{ old('title') }}" required
+                                <input type="text" name="title" id="title" value="{{ old('title') }}"
+                                    required
                                     class="block w-full px-4 py-2.5 rounded-lg border border-gray-300 shadow-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500 focus:ring-opacity-50 transition-all duration-150">
                                 @error('title')
                                     <p class="text-red-500 text-xs mt-1">{{ $message }}</p>
@@ -67,7 +70,8 @@
                                 <label for="instructions" class="block text-sm font-semibold text-gray-700 mb-2">
                                     <i class="fas fa-list-ol text-gray-400 mr-1"></i>{{ __('Exam Instructions') }}
                                 </label>
-                                <textarea name="instructions" id="instructions" rows="3" placeholder="{{ __('Special instructions for examinees...') }}"
+                                <textarea name="instructions" id="instructions" rows="3"
+                                    placeholder="{{ __('Special instructions for examinees...') }}"
                                     class="block w-full px-4 py-2.5 rounded-lg border border-gray-300 shadow-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500 focus:ring-opacity-50 transition-all duration-150">{{ old('instructions') }}</textarea>
                             </div>
                         </div>
@@ -80,8 +84,11 @@
 
                             <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
                                 <div>
-                                    <label for="duration_minutes" class="block text-sm font-semibold text-gray-700 mb-2">
-                                        <i class="fas fa-hourglass-half text-gray-400 mr-1"></i>{{ __('Durasi (menit)') }} <span class="text-red-500">*</span>
+                                    <label for="duration_minutes"
+                                        class="block text-sm font-semibold text-gray-700 mb-2">
+                                        <i
+                                            class="fas fa-hourglass-half text-gray-400 mr-1"></i>{{ __('Durasi (menit)') }}
+                                        <span class="text-red-500">*</span>
                                     </label>
                                     <input type="number" name="duration_minutes" id="duration_minutes"
                                         value="{{ old('duration_minutes', 60) }}" min="1" required
@@ -99,7 +106,8 @@
 
                                 <div>
                                     <label for="end_time" class="block text-sm font-semibold text-gray-700 mb-2">
-                                        <i class="fas fa-calendar-check text-gray-400 mr-1"></i>{{ __('Waktu Selesai') }}
+                                        <i
+                                            class="fas fa-calendar-check text-gray-400 mr-1"></i>{{ __('Waktu Selesai') }}
                                     </label>
                                     <input type="datetime-local" name="end_time" id="end_time"
                                         value="{{ old('end_time') }}"
@@ -117,7 +125,8 @@
                             <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
                                 <div>
                                     <label for="max_attempts" class="block text-sm font-semibold text-gray-700 mb-2">
-                                        <i class="fas fa-redo text-gray-400 mr-1"></i>{{ __('Maksimal Percobaan') }} <span class="text-red-500">*</span>
+                                        <i class="fas fa-redo text-gray-400 mr-1"></i>{{ __('Maksimal Percobaan') }}
+                                        <span class="text-red-500">*</span>
                                     </label>
                                     <input type="number" name="max_attempts" id="max_attempts"
                                         value="{{ old('max_attempts', 1) }}" min="1" required
@@ -126,7 +135,8 @@
 
                                 <div>
                                     <label for="pass_score" class="block text-sm font-semibold text-gray-700 mb-2">
-                                        <i class="fas fa-percentage text-gray-400 mr-1"></i>{{ __('Pass Score (%)') }} <span class="text-red-500">*</span>
+                                        <i class="fas fa-percentage text-gray-400 mr-1"></i>{{ __('Pass Score (%)') }}
+                                        <span class="text-red-500">*</span>
                                     </label>
                                     <input type="number" name="pass_score" id="pass_score"
                                         value="{{ old('pass_score', 60) }}" min="0" max="100"
@@ -159,7 +169,8 @@
                                         id="show_results_immediately"
                                         {{ old('show_results_immediately', true) ? 'checked' : '' }}
                                         class="rounded border-gray-300 text-blue-600 shadow-sm">
-                                    <label for="show_results_immediately" class="ml-2 text-sm font-semibold text-gray-700">
+                                    <label for="show_results_immediately"
+                                        class="ml-2 text-sm font-semibold text-gray-700">
                                         {{ __('Tampilkan Hasil Langsung') }}
                                     </label>
                                 </div>
@@ -169,7 +180,8 @@
                                         id="show_correct_answers"
                                         {{ old('show_correct_answers', true) ? 'checked' : '' }}
                                         class="rounded border-gray-300 text-blue-600 shadow-sm">
-                                    <label for="show_correct_answers" class="ml-2 text-sm font-semibold text-gray-700">
+                                    <label for="show_correct_answers"
+                                        class="ml-2 text-sm font-semibold text-gray-700">
                                         {{ __('Show Correct Answers') }}
                                     </label>
                                 </div>
@@ -186,6 +198,7 @@
                                 <div class="flex items-center p-3 bg-red-50 rounded-lg border border-red-200">
                                     <input type="checkbox" name="require_fullscreen" value="1"
                                         id="require_fullscreen" {{ old('require_fullscreen') ? 'checked' : '' }}
+                                        data-anti-cheat-input="require_fullscreen"
                                         class="rounded border-gray-300 text-red-600 shadow-sm">
                                     <label for="require_fullscreen" class="ml-2 text-sm font-semibold text-gray-700">
                                         {{ __('Wajib Fullscreen') }}
@@ -195,6 +208,7 @@
                                 <div class="flex items-center p-3 bg-red-50 rounded-lg border border-red-200">
                                     <input type="checkbox" name="detect_tab_switch" value="1"
                                         id="detect_tab_switch" {{ old('detect_tab_switch') ? 'checked' : '' }}
+                                        data-anti-cheat-input="detect_tab_switch"
                                         class="rounded border-gray-300 text-red-600 shadow-sm">
                                     <label for="detect_tab_switch" class="ml-2 text-sm font-semibold text-gray-700">
                                         {{ __('Deteksi Perpindahan Tab') }}
@@ -204,6 +218,7 @@
                                 <div class="flex items-center p-3 bg-red-50 rounded-lg border border-red-200">
                                     <input type="checkbox" name="detect_window_blur" value="1"
                                         id="detect_window_blur" {{ old('detect_window_blur') ? 'checked' : '' }}
+                                        data-anti-cheat-input="detect_window_blur"
                                         class="rounded border-gray-300 text-red-600 shadow-sm">
                                     <label for="detect_window_blur" class="ml-2 text-sm font-semibold text-gray-700">
                                         {{ __('Deteksi Keluar Jendela Aplikasi (Focus Loss)') }}
@@ -212,9 +227,12 @@
 
                                 <div class="flex items-center p-3 bg-red-50 rounded-lg border border-red-200">
                                     <input type="checkbox" name="detect_multiple_screens" value="1"
-                                        id="detect_multiple_screens" {{ old('detect_multiple_screens') ? 'checked' : '' }}
+                                        id="detect_multiple_screens"
+                                        {{ old('detect_multiple_screens') ? 'checked' : '' }}
+                                        data-anti-cheat-input="detect_multiple_screens"
                                         class="rounded border-gray-300 text-red-600 shadow-sm">
-                                    <label for="detect_multiple_screens" class="ml-2 text-sm font-semibold text-gray-700">
+                                    <label for="detect_multiple_screens"
+                                        class="ml-2 text-sm font-semibold text-gray-700">
                                         {{ __('Deteksi Layar Ganda (Multiple Monitor)') }}
                                     </label>
                                 </div>
@@ -222,6 +240,7 @@
                                 <div class="flex items-center p-3 bg-red-50 rounded-lg border border-red-200">
                                     <input type="checkbox" name="detect_inactivity" value="1"
                                         id="detect_inactivity" {{ old('detect_inactivity') ? 'checked' : '' }}
+                                        data-anti-cheat-input="detect_inactivity"
                                         class="rounded border-gray-300 text-red-600 shadow-sm">
                                     <label for="detect_inactivity" class="ml-2 text-sm font-semibold text-gray-700">
                                         {{ __('Deteksi Tidak Merespon (User Inactivity)') }}
@@ -231,6 +250,7 @@
                                 <div class="flex items-center p-3 bg-red-50 rounded-lg border border-red-200">
                                     <input type="checkbox" name="block_keys_and_copy" value="1"
                                         id="block_keys_and_copy" {{ old('block_keys_and_copy') ? 'checked' : '' }}
+                                        data-anti-cheat-input="block_keys_and_copy"
                                         class="rounded border-gray-300 text-red-600 shadow-sm">
                                     <label for="block_keys_and_copy" class="ml-2 text-sm font-semibold text-gray-700">
                                         {{ __('Blokir Klik Kanan, Copy-Paste, & Inspect') }}
@@ -240,41 +260,76 @@
 
                             <div class="space-y-4">
                                 <div id="tab_switch_settings" class="{{ old('detect_tab_switch') ? '' : 'hidden' }}">
-                                    <label for="max_tab_switches" class="block text-sm font-semibold text-gray-700 mb-2">
-                                        <i class="fas fa-exclamation-triangle text-gray-400 mr-1"></i>{{ __('Maksimal Perpindahan Tab') }}
+                                    <label for="max_tab_switches"
+                                        class="block text-sm font-semibold text-gray-700 mb-2">
+                                        <i
+                                            class="fas fa-exclamation-triangle text-gray-400 mr-1"></i>{{ __('Maksimal Perpindahan Tab') }}
                                     </label>
                                     <input type="number" name="max_tab_switches" id="max_tab_switches"
-                                        value="{{ old('max_tab_switches', 3) }}" min="1"
+                                        value="{{ old('max_tab_switches', 3) }}" min="3"
+                                        data-anti-cheat-input="max_tab_switches"
                                         class="block w-full md:w-1/2 px-4 py-2.5 rounded-lg border border-gray-300 shadow-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500 focus:ring-opacity-50 transition-all duration-150">
-                                    <p class="text-sm text-gray-500 mt-1">{{ __('The exam will be automatically submitted after reaching this limit.') }}</p>
+                                    <p class="text-sm text-gray-500 mt-1">
+                                        {{ __('Setelah batas ini terlampaui, ujian akan DIJEDA dan akun diblokir sementara (minimal 3×).') }}
+                                    </p>
                                 </div>
 
-                                <div id="window_blur_settings" class="{{ old('detect_window_blur') ? '' : 'hidden' }}">
-                                    <label for="max_window_blurs" class="block text-sm font-semibold text-gray-700 mb-2">
-                                        <i class="fas fa-window-restore text-gray-400 mr-1"></i>{{ __('Maksimal Keluar Aplikasi') }}
+                                <div id="window_blur_settings"
+                                    class="{{ old('detect_window_blur') ? '' : 'hidden' }}">
+                                    <label for="max_window_blurs"
+                                        class="block text-sm font-semibold text-gray-700 mb-2">
+                                        <i
+                                            class="fas fa-window-restore text-gray-400 mr-1"></i>{{ __('Maksimal Keluar Aplikasi') }}
                                     </label>
                                     <input type="number" name="max_window_blurs" id="max_window_blurs"
-                                        value="{{ old('max_window_blurs', 3) }}" min="1"
+                                        value="{{ old('max_window_blurs', 3) }}" min="3"
+                                        data-anti-cheat-input="max_window_blurs"
                                         class="block w-full md:w-1/2 px-4 py-2.5 rounded-lg border border-gray-300 shadow-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500 focus:ring-opacity-50 transition-all duration-150">
-                                    <p class="text-sm text-gray-500 mt-1">{{ __('Ujian akan dikumpulkan otomatis jika keluar aplikasi melebihi batas ini.') }}</p>
+                                    <p class="text-sm text-gray-500 mt-1">
+                                        {{ __('Ujian akan dijeda & akun diblokir sementara jika keluar aplikasi melebihi batas ini (minimal 3×).') }}
+                                    </p>
+                                </div>
+
+                                <div id="multiple_screen_settings"
+                                    class="{{ old('detect_multiple_screens') ? '' : 'hidden' }}">
+                                    <label for="max_multiple_screens"
+                                        class="block text-sm font-semibold text-gray-700 mb-2">
+                                        <i
+                                            class="fas fa-desktop text-gray-400 mr-1"></i>{{ __('Maksimal Deteksi Layar Ganda') }}
+                                    </label>
+                                    <input type="number" name="max_multiple_screens" id="max_multiple_screens"
+                                        value="{{ old('max_multiple_screens', 2) }}" min="2" max="10"
+                                        data-anti-cheat-input="max_multiple_screens"
+                                        class="block w-full md:w-1/2 px-4 py-2.5 rounded-lg border border-gray-300 shadow-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500 focus:ring-opacity-50 transition-all duration-150">
+                                    <p class="text-sm text-gray-500 mt-1">
+                                        {{ __('Ujian akan dijeda & akun diblokir sementara bila monitor tambahan terdeteksi melebihi batas ini (minimal 2×, maksimal 10×).') }}
+                                    </p>
                                 </div>
 
                                 <div id="inactivity_settings" class="{{ old('detect_inactivity') ? '' : 'hidden' }}">
-                                    <label for="max_inactivity_minutes" class="block text-sm font-semibold text-gray-700 mb-2">
-                                        <i class="fas fa-user-clock text-gray-400 mr-1"></i>{{ __('Batas Waktu Inaktivitas (menit)') }}
+                                    <label for="max_inactivity_minutes"
+                                        class="block text-sm font-semibold text-gray-700 mb-2">
+                                        <i
+                                            class="fas fa-user-clock text-gray-400 mr-1"></i>{{ __('Batas Waktu Inaktivitas (menit)') }}
                                     </label>
                                     <input type="number" name="max_inactivity_minutes" id="max_inactivity_minutes"
                                         value="{{ old('max_inactivity_minutes', 3) }}" min="1"
+                                        data-anti-cheat-input="max_inactivity_minutes"
                                         class="block w-full md:w-1/2 px-4 py-2.5 rounded-lg border border-gray-300 shadow-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500 focus:ring-opacity-50 transition-all duration-150">
-                                    <p class="text-sm text-gray-500 mt-1">{{ __('Ujian akan dikumpulkan otomatis jika tidak ada aktivitas selama waktu ini.') }}</p>
+                                    <p class="text-sm text-gray-500 mt-1">
+                                        {{ __('Ujian akan dijeda & akun diblokir sementara jika tidak ada aktivitas selama waktu ini.') }}
+                                    </p>
                                 </div>
                             </div>
+
+                            <x-anti-cheat-info :policy="$antiCheatPolicy" :live="true" class="mt-4" />
                         </div>
 
                         <!-- Token Access Settings -->
                         <div class="mb-8 pb-8 border-b border-gray-200">
                             <h3 class="text-lg font-bold text-gray-900 mb-4">
-                                <i class="fas fa-ticket-alt text-indigo-600 mr-2"></i>{{ __('Akses via Token (Guest Access)') }}
+                                <i
+                                    class="fas fa-ticket-alt text-indigo-600 mr-2"></i>{{ __('Akses via Token (Guest Access)') }}
                             </h3>
 
                             <div class="p-4 bg-indigo-50 rounded-lg mb-4 border border-indigo-200">
@@ -301,7 +356,8 @@
                                             id="require_guest_name"
                                             {{ old('require_guest_name', true) ? 'checked' : '' }}
                                             class="rounded border-gray-300 text-indigo-600 shadow-sm">
-                                        <label for="require_guest_name" class="ml-2 text-sm font-semibold text-gray-700">
+                                        <label for="require_guest_name"
+                                            class="ml-2 text-sm font-semibold text-gray-700">
                                             {{ __('Wajib Isi Nama') }}
                                         </label>
                                     </div>
@@ -310,15 +366,18 @@
                                         <input type="checkbox" name="require_guest_email" value="1"
                                             id="require_guest_email" {{ old('require_guest_email') ? 'checked' : '' }}
                                             class="rounded border-gray-300 text-indigo-600 shadow-sm">
-                                        <label for="require_guest_email" class="ml-2 text-sm font-semibold text-gray-700">
+                                        <label for="require_guest_email"
+                                            class="ml-2 text-sm font-semibold text-gray-700">
                                             {{ __('Wajib Isi Email') }}
                                         </label>
                                     </div>
                                 </div>
 
                                 <div class="mb-4">
-                                    <label for="max_token_uses" class="block text-sm font-semibold text-gray-700 mb-2">
-                                        <i class="fas fa-users text-gray-400 mr-1"></i>{{ __('Maksimal Penggunaan Token') }}
+                                    <label for="max_token_uses"
+                                        class="block text-sm font-semibold text-gray-700 mb-2">
+                                        <i
+                                            class="fas fa-users text-gray-400 mr-1"></i>{{ __('Maksimal Penggunaan Token') }}
                                     </label>
                                     <input type="number" name="max_token_uses" id="max_token_uses"
                                         value="{{ old('max_token_uses') }}" min="1"
@@ -379,6 +438,14 @@
                 const settings = document.getElementById('inactivity_settings');
                 settings.classList.toggle('hidden', !this.checked);
             });
+
+            const multipleScreenToggle = document.getElementById('detect_multiple_screens');
+            if (multipleScreenToggle) {
+                multipleScreenToggle.addEventListener('change', function() {
+                    document.getElementById('multiple_screen_settings')
+                        .classList.toggle('hidden', !this.checked);
+                });
+            }
 
             function toggleTokenSettings() {
                 const checkbox = document.getElementById('allow_token_access');

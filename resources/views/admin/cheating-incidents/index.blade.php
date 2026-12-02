@@ -63,6 +63,8 @@
                                 <option value="blocked" @selected(request('status') === 'blocked')>Blocked</option>
                                 <option value="reviewing" @selected(request('status') === 'reviewing')>Reviewing</option>
                                 <option value="resolved" @selected(request('status') === 'resolved')>Resolved</option>
+                                <option value="paused" @selected(request('status') === 'paused')>Ujian Dijeda (Paused)
+                                </option>
                             </select>
                         </div>
                         <div class="flex items-end gap-2">
@@ -109,6 +111,9 @@
                                         Ujian</th>
                                     <th
                                         class="px-6 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
+                                        Status Ujian</th>
+                                    <th
+                                        class="px-6 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
                                         Alasan</th>
                                     <th
                                         class="px-6 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
@@ -140,6 +145,20 @@
                                             <p class="text-sm text-gray-900">{{ $incident->exam->title ?? '—' }}</p>
                                             <p class="text-xs text-gray-500">Attempt
                                                 #{{ $incident->examAttempt?->id ?? '-' }}</p>
+                                        </td>
+                                        <td class="px-6 py-4 whitespace-nowrap">
+                                            @php
+                                                $attemptBadge = match ($incident->examAttempt?->status) {
+                                                    'paused' => ['Dijeda', 'bg-amber-100 text-amber-800'],
+                                                    'in_progress' => ['Mengerjakan', 'bg-blue-100 text-blue-800'],
+                                                    'submitted', 'graded' => ['Selesai', 'bg-green-100 text-green-800'],
+                                                    default => ['—', 'bg-gray-100 text-gray-600'],
+                                                };
+                                            @endphp
+                                            <span
+                                                class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold {{ $attemptBadge[1] }}">
+                                                {{ $attemptBadge[0] }}
+                                            </span>
                                         </td>
                                         <td class="px-6 py-4 text-xs">
                                             <p class="text-sm font-semibold text-gray-900">
@@ -191,7 +210,7 @@
                                     </tr>
                                 @empty
                                     <tr>
-                                        <td colspan="7" class="px-6 py-8 text-center">
+                                        <td colspan="8" class="px-6 py-8 text-center">
                                             <div class="flex flex-col items-center justify-center text-gray-500">
                                                 <i class="fas fa-shield-alt text-4xl text-gray-300 mb-3"></i>
                                                 <p class="text-sm font-semibold">Tidak ada insiden.</p>
@@ -233,13 +252,13 @@
 
                             <div class="rounded-lg bg-green-50 border border-green-200 p-3 mb-6">
                                 <p class="text-sm font-semibold text-green-800">
-                                    Akses login pengguna akan diaktifkan kembali secara otomatis saat insiden
-                                    diselesaikan.
+                                    Akses login pengguna akan diaktifkan kembali dan ujian yang dijeda akan
+                                    dilanjutkan secara otomatis saat insiden diselesaikan.
                                 </p>
                                 <label class="mt-2 flex items-center gap-2 text-sm text-gray-700">
                                     <input type="checkbox" name="keep_login_blocked" value="1"
                                         class="rounded border-gray-300 text-blue-600 shadow-sm focus:ring-blue-500">
-                                    Biarkan user tetap diblokir
+                                    Tetap blokir akun (ujian tidak dilanjutkan)
                                 </label>
                             </div>
 

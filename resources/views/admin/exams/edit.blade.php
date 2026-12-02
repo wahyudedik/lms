@@ -65,8 +65,10 @@
                             </div>
 
                             <div class="mb-4">
-                                <label for="instructions" class="block text-sm font-medium text-gray-700 mb-2">{{ __('Exam Instructions') }}</label>
-                                <textarea name="instructions" id="instructions" rows="3" placeholder="{{ __('Special instructions for examinees...') }}"
+                                <label for="instructions"
+                                    class="block text-sm font-medium text-gray-700 mb-2">{{ __('Exam Instructions') }}</label>
+                                <textarea name="instructions" id="instructions" rows="3"
+                                    placeholder="{{ __('Special instructions for examinees...') }}"
                                     class="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500">{{ old('instructions', $exam->instructions) }}</textarea>
                             </div>
                         </div>
@@ -87,14 +89,16 @@
                                 </div>
 
                                 <div>
-                                    <label for="start_time" class="block text-sm font-medium text-gray-700 mb-2">{{ __('Waktu Mulai') }}</label>
+                                    <label for="start_time"
+                                        class="block text-sm font-medium text-gray-700 mb-2">{{ __('Waktu Mulai') }}</label>
                                     <input type="datetime-local" name="start_time" id="start_time"
                                         value="{{ old('start_time', $exam->start_time ? $exam->start_time->format('Y-m-d\TH:i') : '') }}"
                                         class="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500">
                                 </div>
 
                                 <div>
-                                    <label for="end_time" class="block text-sm font-medium text-gray-700 mb-2">{{ __('Waktu Selesai') }}</label>
+                                    <label for="end_time"
+                                        class="block text-sm font-medium text-gray-700 mb-2">{{ __('Waktu Selesai') }}</label>
                                     <input type="datetime-local" name="end_time" id="end_time"
                                         value="{{ old('end_time', $exam->end_time ? $exam->end_time->format('Y-m-d\TH:i') : '') }}"
                                         class="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500">
@@ -179,6 +183,7 @@
                                     <input type="checkbox" name="require_fullscreen" value="1"
                                         id="require_fullscreen"
                                         {{ old('require_fullscreen', $exam->require_fullscreen) ? 'checked' : '' }}
+                                        data-anti-cheat-input="require_fullscreen"
                                         class="rounded border-gray-300 text-blue-600 shadow-sm">
                                     <label for="require_fullscreen" class="ml-2 text-sm text-gray-700">
                                         Wajib Fullscreen
@@ -189,6 +194,7 @@
                                     <input type="checkbox" name="detect_tab_switch" value="1"
                                         id="detect_tab_switch"
                                         {{ old('detect_tab_switch', $exam->detect_tab_switch) ? 'checked' : '' }}
+                                        data-anti-cheat-input="detect_tab_switch"
                                         class="rounded border-gray-300 text-blue-600 shadow-sm">
                                     <label for="detect_tab_switch" class="ml-2 text-sm text-gray-700">
                                         Deteksi Perpindahan Tab
@@ -199,6 +205,7 @@
                                     <input type="checkbox" name="detect_window_blur" value="1"
                                         id="detect_window_blur"
                                         {{ old('detect_window_blur', $exam->detect_window_blur) ? 'checked' : '' }}
+                                        data-anti-cheat-input="detect_window_blur"
                                         class="rounded border-gray-300 text-blue-600 shadow-sm">
                                     <label for="detect_window_blur" class="ml-2 text-sm text-gray-700">
                                         Deteksi Keluar Jendela Aplikasi (Focus Loss)
@@ -209,6 +216,7 @@
                                     <input type="checkbox" name="detect_multiple_screens" value="1"
                                         id="detect_multiple_screens"
                                         {{ old('detect_multiple_screens', $exam->detect_multiple_screens) ? 'checked' : '' }}
+                                        data-anti-cheat-input="detect_multiple_screens"
                                         class="rounded border-gray-300 text-blue-600 shadow-sm">
                                     <label for="detect_multiple_screens" class="ml-2 text-sm text-gray-700">
                                         Deteksi Layar Ganda (Multiple Monitor)
@@ -219,6 +227,7 @@
                                     <input type="checkbox" name="detect_inactivity" value="1"
                                         id="detect_inactivity"
                                         {{ old('detect_inactivity', $exam->detect_inactivity) ? 'checked' : '' }}
+                                        data-anti-cheat-input="detect_inactivity"
                                         class="rounded border-gray-300 text-blue-600 shadow-sm">
                                     <label for="detect_inactivity" class="ml-2 text-sm text-gray-700">
                                         Deteksi Tidak Merespon (User Inactivity)
@@ -229,6 +238,7 @@
                                     <input type="checkbox" name="block_keys_and_copy" value="1"
                                         id="block_keys_and_copy"
                                         {{ old('block_keys_and_copy', $exam->block_keys_and_copy) ? 'checked' : '' }}
+                                        data-anti-cheat-input="block_keys_and_copy"
                                         class="rounded border-gray-300 text-blue-600 shadow-sm">
                                     <label for="block_keys_and_copy" class="ml-2 text-sm text-gray-700">
                                         Blokir Klik Kanan, Copy-Paste, & Inspect
@@ -239,38 +249,64 @@
                             <div class="space-y-4">
                                 <div id="tab_switch_settings"
                                     class="{{ old('detect_tab_switch', $exam->detect_tab_switch) ? '' : 'hidden' }}">
-                                    <label for="max_tab_switches" class="block text-sm font-medium text-gray-700 mb-2">
+                                    <label for="max_tab_switches"
+                                        class="block text-sm font-medium text-gray-700 mb-2">
                                         Maksimal Perpindahan Tab
                                     </label>
                                     <input type="number" name="max_tab_switches" id="max_tab_switches"
-                                        value="{{ old('max_tab_switches', $exam->max_tab_switches) }}" min="1"
+                                        value="{{ old('max_tab_switches', $exam->max_tab_switches ?: 3) }}"
+                                        min="3" data-anti-cheat-input="max_tab_switches"
                                         class="w-full md:w-1/2 rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500">
-                                    <p class="text-sm text-gray-500 mt-1">{{ __('The exam will be automatically submitted after reaching') }}
-                                        batas ini.</p>
+                                    <p class="text-sm text-gray-500 mt-1">
+                                        {{ __('Setelah batas ini terlampaui, ujian akan DIJEDA dan akun diblokir sementara (minimal 3×).') }}
+                                    </p>
                                 </div>
 
                                 <div id="window_blur_settings"
                                     class="{{ old('detect_window_blur', $exam->detect_window_blur) ? '' : 'hidden' }}">
-                                    <label for="max_window_blurs" class="block text-sm font-medium text-gray-700 mb-2">
+                                    <label for="max_window_blurs"
+                                        class="block text-sm font-medium text-gray-700 mb-2">
                                         Maksimal Keluar Aplikasi
                                     </label>
                                     <input type="number" name="max_window_blurs" id="max_window_blurs"
-                                        value="{{ old('max_window_blurs', $exam->max_window_blurs) }}" min="1"
+                                        value="{{ old('max_window_blurs', $exam->max_window_blurs ?: 3) }}"
+                                        min="3" data-anti-cheat-input="max_window_blurs"
                                         class="w-full md:w-1/2 rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500">
-                                    <p class="text-sm text-gray-500 mt-1">Ujian akan dikumpulkan otomatis jika keluar aplikasi melebihi batas ini.</p>
+                                    <p class="text-sm text-gray-500 mt-1">Ujian akan dijeda & akun diblokir sementara
+                                        jika keluar aplikasi melebihi batas ini (minimal 3×).</p>
+                                </div>
+
+                                <div id="multiple_screen_settings"
+                                    class="{{ old('detect_multiple_screens', $exam->detect_multiple_screens) ? '' : 'hidden' }}">
+                                    <label for="max_multiple_screens"
+                                        class="block text-sm font-medium text-gray-700 mb-2">
+                                        Maksimal Deteksi Layar Ganda
+                                    </label>
+                                    <input type="number" name="max_multiple_screens" id="max_multiple_screens"
+                                        value="{{ old('max_multiple_screens', $exam->max_multiple_screens ?: 2) }}"
+                                        min="2" max="10" data-anti-cheat-input="max_multiple_screens"
+                                        class="w-full md:w-1/2 rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500">
+                                    <p class="text-sm text-gray-500 mt-1">Ujian akan dijeda & akun diblokir sementara
+                                        bila monitor tambahan terdeteksi melebihi batas ini (minimal 2×, maksimal 10×).
+                                    </p>
                                 </div>
 
                                 <div id="inactivity_settings"
                                     class="{{ old('detect_inactivity', $exam->detect_inactivity) ? '' : 'hidden' }}">
-                                    <label for="max_inactivity_minutes" class="block text-sm font-medium text-gray-700 mb-2">
+                                    <label for="max_inactivity_minutes"
+                                        class="block text-sm font-medium text-gray-700 mb-2">
                                         Batas Waktu Inaktivitas (menit)
                                     </label>
                                     <input type="number" name="max_inactivity_minutes" id="max_inactivity_minutes"
-                                        value="{{ old('max_inactivity_minutes', $exam->max_inactivity_minutes) }}" min="1"
+                                        value="{{ old('max_inactivity_minutes', $exam->max_inactivity_minutes ?: 3) }}"
+                                        min="1" data-anti-cheat-input="max_inactivity_minutes"
                                         class="w-full md:w-1/2 rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500">
-                                    <p class="text-sm text-gray-500 mt-1">Ujian akan dikumpulkan otomatis jika tidak ada aktivitas selama waktu ini.</p>
+                                    <p class="text-sm text-gray-500 mt-1">Ujian akan dijeda & akun diblokir sementara
+                                        jika tidak ada aktivitas selama waktu ini.</p>
                                 </div>
                             </div>
+
+                            <x-anti-cheat-info :policy="$antiCheatPolicy" :live="true" class="mt-4" />
                         </div>
 
                         <!-- Offline Mode Settings -->
@@ -357,6 +393,14 @@
                 const settings = document.getElementById('inactivity_settings');
                 settings.classList.toggle('hidden', !this.checked);
             });
+
+            const multipleScreenToggle = document.getElementById('detect_multiple_screens');
+            if (multipleScreenToggle) {
+                multipleScreenToggle.addEventListener('change', function() {
+                    document.getElementById('multiple_screen_settings')
+                        .classList.toggle('hidden', !this.checked);
+                });
+            }
 
             document.getElementById('offline_enabled').addEventListener('change', function() {
                 const settings = document.getElementById('offline_settings');

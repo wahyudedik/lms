@@ -169,25 +169,10 @@
                             <span class="text-sm font-semibold text-gray-900">Tampilkan Jawaban Benar</span>
                         </div>
 
-                        <div
-                            class="flex items-center p-3 rounded-lg border {{ $exam->require_fullscreen ? 'bg-red-50 border-red-200' : 'bg-gray-50 border-gray-200' }}">
-                            <i
-                                class="fas fa-{{ $exam->require_fullscreen ? 'check-circle text-red-600' : 'times-circle text-gray-400' }} text-xl mr-3"></i>
-                            <span class="text-sm font-semibold text-gray-900">Wajib Fullscreen</span>
-                        </div>
+                    </div>
 
-                        <div
-                            class="flex items-center p-3 rounded-lg border {{ $exam->detect_tab_switch ? 'bg-red-50 border-red-200' : 'bg-gray-50 border-gray-200' }}">
-                            <i
-                                class="fas fa-{{ $exam->detect_tab_switch ? 'check-circle text-red-600' : 'times-circle text-gray-400' }} text-xl mr-3"></i>
-                            <div class="flex-1">
-                                <span class="text-sm font-semibold text-gray-900">Deteksi Perpindahan Tab</span>
-                                @if ($exam->detect_tab_switch)
-                                    <span class="block text-xs text-gray-600 mt-1">(Max:
-                                        {{ $exam->max_tab_switches }}x)</span>
-                                @endif
-                            </div>
-                        </div>
+                    <div class="mt-6">
+                        <x-anti-cheat-info :policy="$antiCheatPolicy" :live="false" />
                     </div>
                 </div>
             </div>
