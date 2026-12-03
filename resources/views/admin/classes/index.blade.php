@@ -31,6 +31,10 @@
                                         </th>
                                         <th
                                             class="px-6 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
+                                            {{ __('Jurusan') }}
+                                        </th>
+                                        <th
+                                            class="px-6 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">
                                             {{ __('Education Level') }}
                                         </th>
                                         <th
@@ -66,6 +70,9 @@
                                                         </span>
                                                     @endif
                                                 </div>
+                                            </td>
+                                            <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-700">
+                                                {{ $class->major ?: '-' }}
                                             </td>
                                             <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-700">
                                                 {{ $class->education_level_label }}

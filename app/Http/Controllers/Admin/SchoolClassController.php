@@ -33,6 +33,7 @@ class SchoolClassController extends Controller
     {
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
+            'major' => ['nullable', 'string', 'max:100'],
             'education_level' => ['nullable', 'in:' . implode(',', array_keys(SchoolClass::EDUCATION_LEVELS))],
             'capacity' => ['required', 'integer', 'min:1'],
             'is_general' => ['nullable', 'boolean'],
@@ -52,6 +53,7 @@ class SchoolClassController extends Controller
 
         SchoolClass::create([
             'name' => $validated['name'],
+            'major' => $validated['major'] ?? null,
             'education_level' => $validated['education_level'] ?? null,
             'capacity' => $validated['capacity'],
             'is_general' => $isGeneral,
@@ -104,6 +106,7 @@ class SchoolClassController extends Controller
     {
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
+            'major' => ['nullable', 'string', 'max:100'],
             'education_level' => ['nullable', 'in:' . implode(',', array_keys(SchoolClass::EDUCATION_LEVELS))],
             'capacity' => ['required', 'integer', 'min:1'],
             'is_general' => ['nullable', 'boolean'],
@@ -123,6 +126,7 @@ class SchoolClassController extends Controller
 
         $class->update([
             'name' => $validated['name'],
+            'major' => $validated['major'] ?? null,
             'education_level' => $validated['education_level'] ?? null,
             'capacity' => $validated['capacity'],
             'is_general' => $isGeneral,

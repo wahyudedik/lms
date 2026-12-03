@@ -21,11 +21,26 @@
 
                         <div class="mb-6">
                             <label for="name" class="block text-sm font-semibold text-gray-700 mb-2">
-                                <i class="fas fa-tag text-gray-400 mr-1"></i>{{ __('Class Name') }} <span class="text-red-500">*</span>
+                                <i class="fas fa-tag text-gray-400 mr-1"></i>{{ __('Class Name') }} <span
+                                    class="text-red-500">*</span>
                             </label>
                             <input type="text" name="name" id="name" value="{{ old('name') }}" required
                                 class="block w-full px-4 py-2.5 rounded-lg border border-gray-300 shadow-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500 focus:ring-opacity-50 transition-all duration-150 @error('name') border-red-500 @enderror">
                             @error('name')
+                                <p class="mt-1 text-sm text-red-600">{{ $message }}</p>
+                            @enderror
+                        </div>
+
+                        <div class="mb-6">
+                            <label for="major" class="block text-sm font-semibold text-gray-700 mb-2">
+                                <i class="fas fa-bookmark text-gray-400 mr-1"></i>{{ __('Jurusan') }}
+                            </label>
+                            <input type="text" name="major" id="major" value="{{ old('major') }}"
+                                maxlength="100" placeholder="{{ __('Contoh: IPA, Teknik Komputer dan Jaringan') }}"
+                                class="block w-full px-4 py-2.5 rounded-lg border border-gray-300 shadow-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500 focus:ring-opacity-50 transition-all duration-150 @error('major') border-red-500 @enderror">
+                            <p class="mt-1 text-xs text-gray-500">
+                                {{ __('Opsional. Dipakai sebagai kolom Jurusan pada export Excel hasil ujian.') }}</p>
+                            @error('major')
                                 <p class="mt-1 text-sm text-red-600">{{ $message }}</p>
                             @enderror
                         </div>
@@ -55,7 +70,8 @@
 
                             <div>
                                 <label for="capacity" class="block text-sm font-semibold text-gray-700 mb-2">
-                                    <i class="fas fa-users text-gray-400 mr-1"></i>{{ __('Student Capacity') }} <span class="text-red-500">*</span>
+                                    <i class="fas fa-users text-gray-400 mr-1"></i>{{ __('Student Capacity') }} <span
+                                        class="text-red-500">*</span>
                                 </label>
                                 <input type="number" name="capacity" id="capacity" value="{{ old('capacity', 30) }}"
                                     min="1" required
@@ -82,7 +98,8 @@
                                 </p>
                             @endif
                             <p class="mt-2 text-xs text-blue-700">
-                                <i class="fas fa-lightbulb mr-1"></i>{{ __('Use general class for students without a specific class.') }}
+                                <i
+                                    class="fas fa-lightbulb mr-1"></i>{{ __('Use general class for students without a specific class.') }}
                             </p>
                         </div>
 
