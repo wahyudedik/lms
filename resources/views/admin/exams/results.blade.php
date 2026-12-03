@@ -16,42 +16,40 @@
                 </h2>
                 <p class="text-gray-600 text-sm mt-1">Kursus: {{ $exam->course->title }}</p>
             </div>
-            <div class="flex flex-col gap-2">
-                <div class="flex flex-wrap items-center gap-3">
-                    <form action="" method="GET" id="exportForm" class="flex items-center gap-2">
-                        <select name="class_id" id="export_class_id"
-                            class="rounded-lg border-gray-300 text-sm focus:border-indigo-500 focus:ring-indigo-500 py-2 pl-3 pr-8">
-                            <option value="">Semua Kelas</option>
-                            @foreach ($classes as $class)
-                                <option value="{{ $class->id }}"
-                                    {{ request('class_id') == $class->id ? 'selected' : '' }}>
-                                    {{ $class->name }}
-                                </option>
-                            @endforeach
-                        </select>
-                        <button type="button" onclick="submitExport('excel')"
-                            title="Nilai terbaik dari maksimal 3 percobaan, diurutkan Kelas A-Z lalu Nama A-Z, dan sudah dilengkapi filter otomatis (Data → Filter)."
-                            class="inline-flex items-center gap-2 px-4 py-2.5 bg-green-600 text-white font-semibold rounded-lg hover:bg-green-700 transition-all duration-200 shadow-sm hover:shadow-md whitespace-nowrap">
-                            <i class="fas fa-file-excel"></i>
-                            Export Excel (Nilai Terbaik)
-                        </button>
-                        <button type="button" onclick="submitExport('pdf')"
-                            class="inline-flex items-center gap-2 px-4 py-2.5 bg-red-600 text-white font-semibold rounded-lg hover:bg-red-700 transition-all duration-200 shadow-sm hover:shadow-md whitespace-nowrap">
-                            <i class="fas fa-file-pdf"></i>
-                            Export PDF
-                        </button>
-                    </form>
-                    <a href="{{ route('admin.exams.show', $exam) }}"
-                        class="inline-flex items-center gap-2 px-4 py-2.5 bg-white border border-gray-300 text-gray-700 font-semibold rounded-lg hover:bg-gray-50 hover:border-gray-400 transition-all duration-200 shadow-sm whitespace-nowrap">
-                        <i class="fas fa-arrow-left"></i>
-                        Kembali
-                    </a>
-                </div>
-                <p class="text-xs text-gray-500 md:text-right md:pr-1">
-                    <i class="fas fa-info-circle mr-1"></i>
-                    File Excel berisi nilai terbaik dari maksimal 3 percobaan, diurutkan Kelas A-Z lalu Nama A-Z,
-                    dan sudah dilengkapi filter otomatis (Data → Filter).
-                </p>
+            <div class="flex flex-wrap items-center gap-2 md:justify-end">
+                <form action="" method="GET" id="exportForm" class="flex flex-wrap items-center gap-2">
+                    <select name="class_id" id="export_class_id"
+                        class="rounded-lg border-gray-300 text-sm focus:border-indigo-500 focus:ring-indigo-500 py-2 pl-3 pr-8">
+                        <option value="">Semua Kelas</option>
+                        @foreach ($classes as $class)
+                            <option value="{{ $class->id }}"
+                                {{ request('class_id') == $class->id ? 'selected' : '' }}>
+                                {{ $class->name }}
+                            </option>
+                        @endforeach
+                    </select>
+                    <button type="button" onclick="submitExport('excel')"
+                        title="Nilai terbaik dari maksimal 3 percobaan, diurutkan Kelas A-Z lalu Nama A-Z, dan sudah dilengkapi filter otomatis (Data → Filter)."
+                        class="inline-flex items-center gap-2 px-4 py-2.5 bg-green-600 text-white font-semibold rounded-lg hover:bg-green-700 transition-all duration-200 shadow-sm hover:shadow-md whitespace-nowrap">
+                        <i class="fas fa-file-excel"></i>
+                        Export Excel (Nilai Terbaik)
+                    </button>
+                    <button type="button" onclick="submitExport('pdf')"
+                        class="inline-flex items-center gap-2 px-4 py-2.5 bg-red-600 text-white font-semibold rounded-lg hover:bg-red-700 transition-all duration-200 shadow-sm hover:shadow-md whitespace-nowrap">
+                        <i class="fas fa-file-pdf"></i>
+                        Export PDF
+                    </button>
+                    <span
+                        class="inline-flex h-10 w-8 cursor-help items-center justify-center rounded-lg text-gray-400 transition-colors hover:bg-gray-100 hover:text-indigo-600"
+                        title="File Excel berisi nilai terbaik dari maksimal 3 percobaan, diurutkan Kelas A-Z lalu Nama A-Z, dan sudah dilengkapi filter otomatis (Data → Filter).">
+                        <i class="fas fa-circle-info"></i>
+                    </span>
+                </form>
+                <a href="{{ route('admin.exams.show', $exam) }}"
+                    class="inline-flex items-center gap-2 px-4 py-2.5 bg-white border border-gray-300 text-gray-700 font-semibold rounded-lg hover:bg-gray-50 hover:border-gray-400 transition-all duration-200 shadow-sm whitespace-nowrap">
+                    <i class="fas fa-arrow-left"></i>
+                    Kembali
+                </a>
             </div>
 
             <script>
