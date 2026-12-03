@@ -8,11 +8,19 @@ use App\Models\Exam;
 use App\Models\ExamAttempt;
 use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Maatwebsite\Excel\Facades\Excel;
 use Barryvdh\DomPDF\Facade\Pdf;
 
 class ReportController extends Controller
 {
+    /**
+     * Cache dukungan window function MySQL 8 (dideteksi sekali per proses).
+     * null = belum dideteksi, true/false = hasil deteksi.
+     */
+    private static ?bool $supportsWindowFunctions = null;
     /**
      * Display grades dashboard
      */
@@ -210,7 +218,9 @@ class ReportController extends Controller
             'Anda tidak memiliki akses ke ujian ini.'
         );
 
-        $attempts = $this->gradeExportAttempts($request, $exam);
+        // Jalur Excel memakai aturan best-of-3 + urutan Kelas A-Z -> Nama A-Z.
+        // Export PDF tetap memakai gradeExportAttempts() (tidak berubah).
+        $attempts = $this->gradeExportBestAttempts($request, $exam);
 
         $filename = sprintf(
             'nilai_%s_%s.xlsx',
@@ -287,6 +297,391 @@ class ReportController extends Controller
                 SORT_NATURAL | SORT_FLAG_CASE
             )
             ->values();
+    }
+
+    /**
+     * Koleksi export Excel: satu baris per peserta berisi attempt TERBAIK dari
+     * maksimal 3 percobaan terakhir, lalu diurutkan Kelas A-Z -> Nama A-Z.
+     *
+     * KHUSUS export Excel. Export PDF dan tabel web tetap memakai
+     * gradeExportAttempts() sehingga perilakunya tidak berubah.
+     *
+     * @return \Illuminate\Support\Collection<int, \App\Models\ExamAttempt>
+     */
+    private function gradeExportBestAttempts(Request $request, Exam $exam)
+    {
+        // Validasi filter disalin dari gradeExportAttempts() — method lama sengaja
+        // TIDAK diubah karena masih dipakai export PDF.
+        $filters = $request->validate([
+            'name' => ['nullable', 'string', 'max:100'],
+            'min_score' => ['nullable', 'numeric', 'between:0,100'],
+            'max_score' => ['nullable', 'numeric', 'gte:min_score'],
+            'result' => ['nullable', 'in:passed,failed,pending'],
+            'from' => ['nullable', 'date'],
+            'to' => ['nullable', 'date', 'after_or_equal:from'],
+            'class_id' => ['nullable', 'exists:school_classes,id'],
+            // Diterima demi kompatibilitas UI lama, tetapi selalu diabaikan:
+            // jalur Excel SELALU memakai best-of-3 (lihat spec bab 4.4).
+            'filter' => ['nullable', 'in:all,best'],
+        ]);
+
+        $filters = array_filter($filters, fn ($value) => $value !== null && $value !== '');
+
+        $classId = $filters['class_id'] ?? null;
+
+        // 1) Pilih pemenang best-of-last-3 per peserta.
+        //    Hanya class_id yang ikut ke tahap pemilihan (spec 7.4) agar audiens
+        //    export konsisten. Filter presentational (nama/skor/hasil/tanggal)
+        //    diterapkan SETELAH pemilihan pemenang sesuai spec 4.3 — sehingga
+        //    filter tidak "berpindah" memilih attempt lain milik peserta yang sama.
+        $winnerRows = $this->resolveBestAttemptRows($exam, $classId);
+
+        $counts = collect($winnerRows)->pluck('attempts_counted', 'id');
+        $winnerIds = collect($winnerRows)->pluck('id')->filter()->values()->all();
+
+        // Hydrate via Eloquent (bukan hydrate() manual) agar relasi user.schoolClass
+        // dan exam tetap eager-loaded; attempts_counted ditempel sebagai atribut dinamis.
+        $attempts = empty($winnerIds)
+            ? collect()
+            : $exam->attempts()
+                ->with(['user.schoolClass', 'exam'])
+                ->whereIn('id', $winnerIds)
+                ->get()
+                ->each(fn (ExamAttempt $attempt) => $attempt->setAttribute(
+                    'attempts_counted',
+                    (int) ($counts[$attempt->id] ?? 1)
+                ));
+
+        // 2) Filter presentational di level pemenang (spec 4.3).
+        $attempts = $attempts
+            ->filter(function (ExamAttempt $attempt) use ($filters) {
+                $displayName = $attempt->is_guest
+                    ? (string) ($attempt->guest_name ?? '')
+                    : (string) (optional($attempt->user)->name ?? '');
+
+                if (!empty($filters['name'])
+                    && !str_contains(Str::lower($displayName), Str::lower((string) $filters['name']))) {
+                    return false;
+                }
+
+                if (isset($filters['min_score']) && (float) $attempt->score < (float) $filters['min_score']) {
+                    return false;
+                }
+
+                if (isset($filters['max_score']) && (float) $attempt->score > (float) $filters['max_score']) {
+                    return false;
+                }
+
+                if (($filters['result'] ?? null) === 'passed' && $attempt->passed !== true) {
+                    return false;
+                }
+
+                if (($filters['result'] ?? null) === 'failed' && $attempt->passed !== false) {
+                    return false;
+                }
+
+                if (($filters['result'] ?? null) === 'pending' && $attempt->passed !== null) {
+                    return false;
+                }
+
+                if (!empty($filters['from'])
+                    && (!$attempt->submitted_at || $attempt->submitted_at->lt($filters['from'] . ' 00:00:00'))) {
+                    return false;
+                }
+
+                if (!empty($filters['to'])
+                    && (!$attempt->submitted_at || $attempt->submitted_at->gt($filters['to'] . ' 23:59:59'))) {
+                    return false;
+                }
+
+                return true;
+            })
+            ->values();
+
+        // 3) Siswa tanpa attempt tetap tampil sebagai baris "Belum Mengerjakan".
+        //    Gap 6: daftar ID diambil dari query BERSIH (hanya exam + status),
+        //    bukan dari koleksi di atas yang sudah difilter tampilan, agar siswa
+        //    yang attempt-nya tersaring filter tidak muncul ganda.
+        $attemptedUserIds = $this->attemptedUserIdsForExport($exam, $classId);
+
+        $unattemptedQuery = User::whereIn('role', ['siswa', 'mahasiswa'])
+            ->whereHas('enrollments', fn ($q) => $q->where('course_id', $exam->course_id)->where('status', 'active'))
+            ->whereNotIn('id', $attemptedUserIds);
+
+        if ($classId) {
+            $unattemptedQuery->where('school_class_id', $classId);
+        }
+
+        foreach ($unattemptedQuery->with('schoolClass:id,name,major')->get() as $student) {
+            $row = new ExamAttempt(['status' => 'unattempted']);
+            $row->setAttribute('attempts_counted', 0);
+            $row->setRelation('user', $student);
+            $row->setRelation('exam', $exam);
+            $attempts->push($row);
+        }
+
+        // 4) Urut final: Kelas A-Z -> Nama A-Z (baris unattempted ikut urutan).
+        return $this->sortExportRows($attempts);
+    }
+
+    /**
+     * Pemenang best-of-3 per peserta: window function MySQL 8 bila tersedia,
+     * selain itu fallback PHP (spec 4.4). Filter class_id ikut ke tahap ini.
+     *
+     * @return array<int, object> baris dengan properti {id, attempts_counted}
+     */
+    private function resolveBestAttemptRows(Exam $exam, ?int $classId): array
+    {
+        if ($this->databaseSupportsWindowFunctions()) {
+            return $this->resolveBestAttemptRowsUsingWindow($exam, $classId);
+        }
+
+        return $this->resolveBestAttemptRowsUsingPhp($exam, $classId);
+    }
+
+    /**
+     * Implementasi utama (spec 4.2): CTE berlapis + ROW_NUMBER() MySQL 8.
+     * SQL hanya mengembalikan id pemenang + attempts_counted (1..3).
+     */
+    private function resolveBestAttemptRowsUsingWindow(Exam $exam, ?int $classId): array
+    {
+        // class_id difilter di SQL: mengurangi baris yang diproses dan menjaga
+        // audiens export konsisten (spec 7.4). Partisi tetap per peserta.
+        $classFilter = '';
+        $bindings = [$exam->id];
+
+        if ($classId) {
+            $classFilter = ' AND ea.user_id IN (SELECT sc_users.id FROM users sc_users WHERE sc_users.school_class_id = ?)';
+            $bindings[] = $classId;
+        }
+
+        $sql = <<<SQL
+WITH normalized AS (
+    SELECT
+        ea.id,
+        ea.score,
+        ea.submitted_at,
+        ea.created_at,
+        COALESCE(
+            CAST(ea.user_id AS CHAR),
+            ea.guest_email,
+            CONCAT('#guest-', ea.id)
+        ) AS participant_key
+    FROM exam_attempts ea
+    WHERE ea.exam_id = ?
+      AND ea.status IN ('submitted', 'graded'){$classFilter}
+),
+last3_ranked AS (
+    SELECT
+        n.*,
+        ROW_NUMBER() OVER (
+            PARTITION BY n.participant_key
+            ORDER BY n.created_at DESC, n.id DESC
+        ) AS recency_rank
+    FROM normalized n
+),
+window3 AS (
+    SELECT
+        l.*,
+        COUNT(*) OVER (PARTITION BY l.participant_key) AS attempts_counted
+    FROM last3_ranked l
+    WHERE l.recency_rank <= 3
+),
+winner AS (
+    SELECT
+        w.*,
+        ROW_NUMBER() OVER (
+            PARTITION BY w.participant_key
+            ORDER BY (w.score IS NULL) ASC, w.score DESC, w.submitted_at ASC, w.id ASC
+        ) AS best_rank
+    FROM window3 w
+)
+SELECT id, attempts_counted
+FROM winner
+WHERE best_rank = 1
+SQL;
+
+        return DB::select($sql, $bindings);
+    }
+
+    /**
+     * Fallback PHP penuh untuk server tanpa window function (MySQL < 8, SQLite,
+     * MariaDB lama): groupBy peserta -> 3 attempt terbaru -> skor tertinggi.
+     */
+    private function resolveBestAttemptRowsUsingPhp(Exam $exam, ?int $classId): array
+    {
+        $query = $exam->attempts()
+            ->with(['user.schoolClass', 'exam'])
+            ->whereIn('status', ['submitted', 'graded']);
+
+        if ($classId) {
+            $query->whereHas('user', fn ($userQuery) => $userQuery->where('users.school_class_id', $classId));
+        }
+
+        // Kunci partisi sama dengan SQL: user_id -> guest_email -> fallback id attempt.
+        $groups = $query->get()->groupBy(function (ExamAttempt $attempt) {
+            if ($attempt->user_id) {
+                return 'u:' . $attempt->user_id;
+            }
+
+            $guestEmail = trim((string) $attempt->guest_email);
+
+            return $guestEmail !== '' ? 'g:' . $guestEmail : 'd:' . $attempt->id;
+        });
+
+        $winners = [];
+
+        foreach ($groups as $group) {
+            // Ambil 3 attempt TERAKHIR (created_at DESC, id DESC).
+            $window = $group
+                ->sortByDesc(fn (ExamAttempt $attempt) => [
+                    $attempt->created_at?->getTimestamp() ?? 0,
+                    (int) $attempt->id,
+                ])
+                ->take(3);
+
+            // Pemenang: skor tertinggi (NULL paling akhir), tie-break submitted_at
+            // paling awal lalu id terkecil (spec 4.1) — deterministik.
+            $best = $window->sortBy(fn (ExamAttempt $attempt) => [
+                $attempt->score === null ? 1 : 0,
+                -1 * (float) $attempt->score,
+                $attempt->submitted_at?->getTimestamp() ?? PHP_INT_MAX,
+                (int) $attempt->id,
+            ])->first();
+
+            if ($best) {
+                $best->setAttribute('attempts_counted', $window->count());
+                $winners[] = $best;
+            }
+        }
+
+        return $winners;
+    }
+
+    /**
+     * Deteksi dukungan window function MySQL 8 (via SELECT VERSION()).
+     * Hasil di-cache di static property agar tidak query berulang.
+     * Dialek non-MySQL memakai fallback PHP (spec 4.4 & 11).
+     */
+    private function databaseSupportsWindowFunctions(): bool
+    {
+        if (self::$supportsWindowFunctions !== null) {
+            return self::$supportsWindowFunctions;
+        }
+
+        if (DB::connection()->getDriverName() !== 'mysql') {
+            return self::$supportsWindowFunctions = false;
+        }
+
+        try {
+            $version = (string) (DB::selectOne('SELECT VERSION() AS v')->v ?? '');
+        } catch (\Throwable $e) {
+            Log::warning('Export nilai: gagal mendeteksi versi MySQL, memakai fallback PHP.', [
+                'error' => $e->getMessage(),
+            ]);
+
+            return self::$supportsWindowFunctions = false;
+        }
+
+        $normalizedVersion = preg_replace('/[^0-9.].*$/', '', $version) ?: '0';
+        $supports = version_compare($normalizedVersion, '8.0.0', '>=');
+
+        if (! $supports) {
+            Log::info('Export nilai: server MySQL < 8, memakai fallback PHP untuk best-of-3.', [
+                'version' => $version,
+            ]);
+        }
+
+        return self::$supportsWindowFunctions = $supports;
+    }
+
+    /**
+     * ID user yang sudah punya attempt valid untuk ujian ini, dihitung dari
+     * query BERSIH (tanpa filter tampilan) — menutup Gap 6 tanpa mengubah
+     * gradeExportAttempts() milik PDF.
+     *
+     * @return array<int, int>
+     */
+    private function attemptedUserIdsForExport(Exam $exam, ?int $classId): array
+    {
+        return $exam->attempts()
+            ->whereIn('status', ['submitted', 'graded'])
+            ->whereNotNull('user_id')
+            ->when($classId, fn ($query) => $query->whereHas(
+                'user',
+                fn ($userQuery) => $userQuery->where('users.school_class_id', $classId)
+            ))
+            ->distinct()
+            ->pluck('user_id')
+            ->all();
+    }
+
+    /**
+     * Urut final export Excel: Kelas A-Z -> Nama A-Z.
+     *
+     * Memakai comparator manual (Collection::sort) alih-alih sentinel string
+     * "ZZZ" agar kelas yang benar-benar bernama "ZZZ" tidak salah posisi dan
+     * kelas kosong benar-benar berada di AKHIR. Comparator manual juga dipilih
+     * karena baris "unattempted" adalah objek sintetis (bukan row DB) sehingga
+     * penggabungan + pengurutan paling jelas dilakukan di PHP.
+     *
+     * Kunci urutan:
+     *   1. kelas null/kosong di akhir, selain itu case-insensitive A-Z,
+     *   2. nama peserta case-insensitive A-Z (guest memakai guest_name),
+     *   3. id attempt (deterministik; unattempted paling akhir).
+     *
+     * @param  \Illuminate\Support\Collection<int, \App\Models\ExamAttempt>  $rows
+     * @return \Illuminate\Support\Collection<int, \App\Models\ExamAttempt>
+     */
+    private function sortExportRows($rows)
+    {
+        return $rows->sort(function (ExamAttempt $a, ExamAttempt $b) {
+            $classA = $this->exportClassName($a);
+            $classB = $this->exportClassName($b);
+
+            // Baris tanpa kelas (guest / siswa tanpa kelas) selalu di akhir.
+            $classOrder = ($classA === null ? 1 : 0) <=> ($classB === null ? 1 : 0);
+
+            if ($classOrder === 0 && $classA !== null && $classB !== null) {
+                $classOrder = strcasecmp($classA, $classB);
+            }
+
+            if ($classOrder !== 0) {
+                return $classOrder;
+            }
+
+            $nameOrder = strcasecmp($this->exportStudentName($a), $this->exportStudentName($b));
+
+            if ($nameOrder !== 0) {
+                return $nameOrder;
+            }
+
+            return (int) ($a->getKey() ?? PHP_INT_MAX) <=> (int) ($b->getKey() ?? PHP_INT_MAX);
+        })->values();
+    }
+
+    /**
+     * Nama kelas untuk sorting export: null bila guest / tanpa kelas.
+     */
+    private function exportClassName(ExamAttempt $attempt): ?string
+    {
+        if ($attempt->is_guest || ! $attempt->user) {
+            return null;
+        }
+
+        $name = optional($attempt->user->schoolClass)->name;
+
+        return filled($name) ? trim($name) : null;
+    }
+
+    /**
+     * Nama peserta untuk sorting export (guest memakai guest_name).
+     */
+    private function exportStudentName(ExamAttempt $attempt): string
+    {
+        return (string) ($attempt->is_guest
+            ? ($attempt->guest_name ?? '')
+            : (optional($attempt->user)->name ?? ''));
     }
 
     /**
