@@ -16,8 +16,8 @@
                 </h2>
                 <p class="text-gray-600 text-sm mt-1">Kursus: {{ $exam->course->title }}</p>
             </div>
-            <div class="flex flex-wrap items-center gap-3">
-                <div class="flex flex-col gap-1">
+            <div class="flex flex-col gap-2">
+                <div class="flex flex-wrap items-center gap-3">
                     <form action="" method="GET" id="exportForm" class="flex items-center gap-2">
                         <select name="class_id" id="export_class_id"
                             class="rounded-lg border-gray-300 text-sm focus:border-indigo-500 focus:ring-indigo-500 py-2 pl-3 pr-8">
@@ -41,17 +41,17 @@
                             Export PDF
                         </button>
                     </form>
-                    <p class="text-xs text-gray-500">
-                        <i class="fas fa-info-circle mr-1"></i>
-                        File Excel berisi nilai terbaik dari maksimal 3 percobaan, diurutkan Kelas A-Z lalu Nama A-Z,
-                        dan sudah dilengkapi filter otomatis (Data → Filter).
-                    </p>
+                    <a href="{{ route('admin.exams.show', $exam) }}"
+                        class="inline-flex items-center gap-2 px-4 py-2.5 bg-white border border-gray-300 text-gray-700 font-semibold rounded-lg hover:bg-gray-50 hover:border-gray-400 transition-all duration-200 shadow-sm whitespace-nowrap">
+                        <i class="fas fa-arrow-left"></i>
+                        Kembali
+                    </a>
                 </div>
-                <a href="{{ route('admin.exams.show', $exam) }}"
-                    class="inline-flex items-center gap-2 px-4 py-2.5 bg-white border border-gray-300 text-gray-700 font-semibold rounded-lg hover:bg-gray-50 hover:border-gray-400 transition-all duration-200 shadow-sm whitespace-nowrap">
-                    <i class="fas fa-arrow-left"></i>
-                    Kembali
-                </a>
+                <p class="text-xs text-gray-500 md:text-right md:pr-1">
+                    <i class="fas fa-info-circle mr-1"></i>
+                    File Excel berisi nilai terbaik dari maksimal 3 percobaan, diurutkan Kelas A-Z lalu Nama A-Z,
+                    dan sudah dilengkapi filter otomatis (Data → Filter).
+                </p>
             </div>
 
             <script>
