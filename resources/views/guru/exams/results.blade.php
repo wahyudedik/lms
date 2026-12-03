@@ -17,28 +17,36 @@
                 <p class="text-gray-600 text-sm mt-1">Kursus: {{ $exam->course->title }}</p>
             </div>
             <div class="flex flex-wrap items-center gap-3">
-                <form action="" method="GET" id="exportForm" class="flex items-center gap-2">
-                    <select name="class_id" id="export_class_id"
-                        class="rounded-lg border-gray-300 text-sm focus:border-indigo-500 focus:ring-indigo-500 py-2 pl-3 pr-8">
-                        <option value="">Semua Kelas</option>
-                        @foreach ($classes as $class)
-                            <option value="{{ $class->id }}"
-                                {{ request('class_id') == $class->id ? 'selected' : '' }}>
-                                {{ $class->name }}
-                            </option>
-                        @endforeach
-                    </select>
-                    <button type="button" onclick="submitExport('excel')"
-                        class="inline-flex items-center gap-2 px-4 py-2.5 bg-green-600 text-white font-semibold rounded-lg hover:bg-green-700 transition-all duration-200 shadow-sm hover:shadow-md whitespace-nowrap">
-                        <i class="fas fa-file-excel"></i>
-                        Export Excel
-                    </button>
-                    <button type="button" onclick="submitExport('pdf')"
-                        class="inline-flex items-center gap-2 px-4 py-2.5 bg-red-600 text-white font-semibold rounded-lg hover:bg-red-700 transition-all duration-200 shadow-sm hover:shadow-md whitespace-nowrap">
-                        <i class="fas fa-file-pdf"></i>
-                        Export PDF
-                    </button>
-                </form>
+                <div class="flex flex-col gap-1">
+                    <form action="" method="GET" id="exportForm" class="flex items-center gap-2">
+                        <select name="class_id" id="export_class_id"
+                            class="rounded-lg border-gray-300 text-sm focus:border-indigo-500 focus:ring-indigo-500 py-2 pl-3 pr-8">
+                            <option value="">Semua Kelas</option>
+                            @foreach ($classes as $class)
+                                <option value="{{ $class->id }}"
+                                    {{ request('class_id') == $class->id ? 'selected' : '' }}>
+                                    {{ $class->name }}
+                                </option>
+                            @endforeach
+                        </select>
+                        <button type="button" onclick="submitExport('excel')"
+                            title="Nilai terbaik dari maksimal 3 percobaan, diurutkan Kelas A-Z lalu Nama A-Z, dan sudah dilengkapi filter otomatis (Data → Filter)."
+                            class="inline-flex items-center gap-2 px-4 py-2.5 bg-green-600 text-white font-semibold rounded-lg hover:bg-green-700 transition-all duration-200 shadow-sm hover:shadow-md whitespace-nowrap">
+                            <i class="fas fa-file-excel"></i>
+                            Export Excel (Nilai Terbaik)
+                        </button>
+                        <button type="button" onclick="submitExport('pdf')"
+                            class="inline-flex items-center gap-2 px-4 py-2.5 bg-red-600 text-white font-semibold rounded-lg hover:bg-red-700 transition-all duration-200 shadow-sm hover:shadow-md whitespace-nowrap">
+                            <i class="fas fa-file-pdf"></i>
+                            Export PDF
+                        </button>
+                    </form>
+                    <p class="text-xs text-gray-500">
+                        <i class="fas fa-info-circle mr-1"></i>
+                        File Excel berisi nilai terbaik dari maksimal 3 percobaan, diurutkan Kelas A-Z lalu Nama A-Z,
+                        dan sudah dilengkapi filter otomatis (Data → Filter).
+                    </p>
+                </div>
                 <a href="{{ route(auth()->user()->getRolePrefix() . '.exams.show', $exam) }}"
                     class="inline-flex items-center gap-2 px-4 py-2.5 bg-white border border-gray-300 text-gray-700 font-semibold rounded-lg hover:bg-gray-50 hover:border-gray-400 transition-all duration-200 shadow-sm whitespace-nowrap">
                     <i class="fas fa-arrow-left"></i>
@@ -213,7 +221,8 @@
                         <div>
                             <h3 class="text-lg font-bold text-gray-900">
                                 @if ($activeTab === 'unattempted')
-                                    <i class="fas fa-user-slash text-indigo-600 mr-2"></i>Daftar Siswa Belum Mengerjakan
+                                    <i class="fas fa-user-slash text-indigo-600 mr-2"></i>Daftar Siswa Belum
+                                    Mengerjakan
                                     Ujian
                                 @else
                                     <i class="fas fa-list text-indigo-600 mr-2"></i>Daftar Percobaan Ujian
